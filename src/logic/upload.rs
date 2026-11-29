@@ -293,6 +293,12 @@ pub fn ai_switch(status: &AiStatus) -> Option<(AiSwitch, bool)> {
     }
 }
 
+/// Whether the AI tags, and so rates, what is sent with the switch as
+/// `autotag` (`None`: as the server has it).
+pub fn ai_rates(status: &AiStatus, autotag: Option<bool>) -> bool {
+    status.tagging && autotag.unwrap_or(status.autotag)
+}
+
 /// What an upload says of the AI with the switch `on`, when the server
 /// would have it `server`: nothing when they agree, so the server decides.
 pub fn chosen(on: bool, server: bool) -> Option<bool> {

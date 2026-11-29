@@ -12,14 +12,15 @@ use wasm_bindgen::JsCast;
 
 use super::{LEAVE, RATING, SHARED_TAGS, batch, batch_problem, shared, skipped_notice};
 use crate::activity;
+use crate::api;
 use crate::components::icons::{Ico, Icon};
-use crate::components::rating::RatingPicker;
+use crate::components::rating::UploadRatingPicker;
 use crate::components::snackbar::notify;
 use crate::components::tag_box::TagBox;
 use crate::dom::{self, Watch};
 use crate::files::{self, Dropped};
 use crate::logic::queue::Status;
-use crate::logic::upload::{host_of, human_size};
+use crate::logic::upload::{self, host_of, human_size};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Phase {
@@ -306,6 +307,12 @@ pub fn DropToUpload() -> impl IntoView {
     };
     let tags = shared(&SHARED_TAGS);
     let rating = shared(&RATING);
+    let ai = LocalResource::new(api::ai_status);
+    let ai_rates = Signal::derive(move || {
+        ai.get()
+            .flatten()
+            .is_some_and(|s| upload::ai_rates(&s, batch().autotag))
+    });
     // The shared tags have the focus when the sheet opens.
     let area = NodeRef::<leptos::html::Textarea>::new();
     Effect::new(move |_| {
@@ -385,7 +392,7 @@ pub fn DropToUpload() -> impl IntoView {
                                 </div>
                                 <div class="field">
                                     <span>{move || t!("rating")}</span>
-                                    <RatingPicker value=rating />
+                                    <UploadRatingPicker value=rating ai=ai_rates />
                                 </div>
                                 <div class="row-end">
                                     <button class="btn text" type="button" on:click=move |_| close(true)>

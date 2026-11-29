@@ -11,7 +11,7 @@ use super::LEAVE;
 use super::tiles::{TileFace, face_is_video, face_words, object_face};
 use crate::activity;
 use crate::components::icons::{Ico, Icon};
-use crate::components::rating::own_rating_choices;
+use crate::components::rating::{own_rating_choices, unchosen_rating_label};
 use crate::components::select::Select;
 use crate::components::tag_box::TagBox;
 use crate::dom;
@@ -68,8 +68,10 @@ pub(super) fn ItemSheet(
     key: u64,
     /// How far its tile is from the middle of the window.
     from: (f64, f64),
-    /// The rating everything goes with.
-    rating: RwSignal<Rating>,
+    /// The rating everything goes with; `None` leaves it to the AI.
+    rating: RwSignal<Option<Rating>>,
+    /// Whether the AI rates what nobody rated.
+    ai_rates: Signal<bool>,
     on_close: Callback<()>,
 ) -> impl IntoView {
     let Some(first) = activity::with_queue(|q| q.get(key).cloned()) else {
@@ -135,10 +137,10 @@ pub(super) fn ItemSheet(
     });
     let own = Memo::new(move |_| activity::with_queue(|q| q.get(key).and_then(|i| i.rating)));
     let choices = Signal::derive(move || {
-        own_rating_choices(t!(
-            "upload-rating-usual",
-            rating = rating_label(rating.get())
-        ))
+        let usual = rating
+            .get()
+            .map_or_else(|| unchosen_rating_label(ai_rates.get()), rating_label);
+        own_rating_choices(t!("upload-rating-usual", rating = usual))
     });
     let shut: NodeRef<html::Button> = NodeRef::new();
     Effect::new(move |_| {

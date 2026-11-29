@@ -36,7 +36,7 @@ pub fn import_request(post: &RemotePost, extra: &str) -> Result<ImportRequest, B
             post.file_url.clone()
         },
         tags,
-        rating: post.rating,
+        rating: Some(post.rating),
         source: (!by_page).then(|| post.page_url.clone()),
         autotag: None,
     })
@@ -177,7 +177,7 @@ mod tests {
         let request = import_request(&p, "mine").unwrap();
         assert_eq!(request.url, "https://a.org/file/7.jpg");
         assert_eq!(request.source.as_deref(), Some("https://a.org/posts/7"));
-        assert_eq!(request.rating, Rating::Sensitive);
+        assert_eq!(request.rating, Some(Rating::Sensitive));
         // The user's tags first, then the post's with their categories.
         assert_eq!(request.tags, ["mine", "artist:someone", "sky"]);
         assert_eq!(request.autotag, None);

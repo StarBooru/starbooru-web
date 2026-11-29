@@ -26,7 +26,7 @@ use self::tiles::{FileTile, JobTile};
 use crate::activity;
 use crate::api;
 use crate::components::icons::{Ico, Icon};
-use crate::components::rating::rating_choices;
+use crate::components::rating::{upload_rating_choices, upload_rating_value};
 use crate::components::select::Select;
 use crate::components::switch::Switch;
 use crate::components::tag_box::TagBox;
@@ -41,7 +41,8 @@ use crate::pages::bad_tag_text;
 thread_local! {
     // Kept across pages, like the list they go on.
     static SHARED_TAGS: ArcRwSignal<String> = ArcRwSignal::new(String::new());
-    static RATING: ArcRwSignal<Rating> = ArcRwSignal::new(Rating::default());
+    /// `None` until one is chosen: the AI rates what it tags.
+    static RATING: ArcRwSignal<Option<Rating>> = ArcRwSignal::new(None);
     static SOURCE: ArcRwSignal<String> = ArcRwSignal::new(String::new());
     /// `None` while the switch is as the server would have it: the server
     /// decides.
@@ -169,6 +170,12 @@ pub fn Upload() -> impl IntoView {
     let show_url = Memo::new(move |_| info.get().flatten().is_none_or(|i| i.url_import));
     // What the switch stops, and how it starts, or `None` without the AI.
     let ai_switch = Memo::new(move |_| ai.get().flatten().as_ref().and_then(upload::ai_switch));
+    // Whether what is sent now gets the AI's rating when none is chosen.
+    let ai_rates = Signal::derive(move || {
+        ai.get()
+            .flatten()
+            .is_some_and(|s| upload::ai_rates(&s, autotag.get()))
+    });
     activity::refresh();
 
     let take = move |list: Vec<Picked>| {
@@ -470,7 +477,7 @@ pub fn Upload() -> impl IntoView {
                 </p>
             </Show>
             <Show when=move || { drafts.get() != 0 || going.get() }>
-                <UpBar drafts=drafts shown=shown />
+                <UpBar drafts=drafts shown=shown ai_rates=ai_rates />
             </Show>
             {move || {
                 opened
@@ -481,6 +488,7 @@ pub fn Upload() -> impl IntoView {
                                 key=key
                                 from=from
                                 rating=shared(&RATING)
+                                ai_rates=ai_rates
                                 on_close=Callback::new(move |()| opened.set(None))
                             />
                         }
@@ -495,7 +503,11 @@ pub fn Upload() -> impl IntoView {
 /// have got, and the tags, source and rating everything waiting goes with.
 /// While the search narrows the tiles, it sends the drafts `shown`.
 #[component]
-fn UpBar(drafts: Memo<usize>, shown: Memo<Option<Vec<u64>>>) -> impl IntoView {
+fn UpBar(
+    drafts: Memo<usize>,
+    shown: Memo<Option<Vec<u64>>>,
+    ai_rates: Signal<bool>,
+) -> impl IntoView {
     let tags = shared(&SHARED_TAGS);
     let rating = shared(&RATING);
     let source = shared(&SOURCE);
@@ -584,13 +596,9 @@ fn UpBar(drafts: Memo<usize>, shown: Memo<Option<Vec<u64>>>) -> impl IntoView {
                     />
                     <Select
                         class="bulk-rating"
-                        value=Signal::derive(move || rating.get().as_str().to_owned())
-                        options=Signal::derive(rating_choices)
-                        on_change=Callback::new(move |v: String| {
-                            if let Some(r) = Rating::parse(&v) {
-                                rating.set(r);
-                            }
-                        })
+                        value=Signal::derive(move || upload_rating_value(rating.get(), ai_rates.get()))
+                        options=Signal::derive(move || upload_rating_choices(ai_rates.get()))
+                        on_change=Callback::new(move |v: String| rating.set(Rating::parse(&v)))
                         label=Signal::derive(|| t!("rating"))
                     />
                     <button class="btn" type="submit">

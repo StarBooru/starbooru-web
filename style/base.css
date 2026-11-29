@@ -191,6 +191,8 @@ textarea { resize: none; }
 .seg + .seg { border-left: 1px solid var(--outline); }
 .seg:disabled { opacity: .45; cursor: not-allowed; }
 .seg.on { background: var(--primary-container); color: var(--on-primary-container); font-weight: 600; }
+/* Leaving the rating to the AI: its sparkle beside the word, as on the switch. */
+.seg-ai { display: inline-flex; align-items: center; justify-content: center; gap: 4px; text-transform: none; }
 
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
 .chip {

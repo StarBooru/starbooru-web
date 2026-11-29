@@ -703,7 +703,7 @@ mod tests {
         ImportRequest {
             url: url.into(),
             tags: Vec::new(),
-            rating: Rating::Safe,
+            rating: None,
             source: None,
             autotag,
         }

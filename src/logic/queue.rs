@@ -50,7 +50,9 @@ pub enum Source {
 pub struct Batch {
     /// Tags for every item, before each one's own.
     pub tags: String,
-    pub rating: Rating,
+    /// `None` when nobody chose one: the AI rates the posts when it tags
+    /// them, else they are safe.
+    pub rating: Option<Rating>,
     /// Where the files come from; addresses are their own source.
     pub source: String,
     /// Whether the AI tags the new posts. `None` leaves it to the server.
@@ -61,7 +63,7 @@ pub struct Batch {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Plan {
     pub tags: Vec<String>,
-    pub rating: Rating,
+    pub rating: Option<Rating>,
     pub source: Option<String>,
     pub autotag: Option<bool>,
 }
@@ -306,7 +308,7 @@ impl Queue {
             };
             let plan = Plan {
                 tags,
-                rating: item.rating.unwrap_or(batch.rating),
+                rating: item.rating.or(batch.rating),
                 // An import given a source of its own is downloaded as it
                 // is, not looked up on its site: an address is its own.
                 source: matches!(item.source, Source::File { .. })
@@ -527,7 +529,7 @@ mod tests {
     fn batch(tags: &str) -> Batch {
         Batch {
             tags: tags.into(),
-            rating: Rating::Sensitive,
+            rating: Some(Rating::Sensitive),
             source: " https://src.example/1 ".into(),
             autotag: Some(false),
         }
@@ -551,7 +553,7 @@ mod tests {
         assert_eq!(status(&q, a), Status::Waiting);
         let plan = q.get(a).and_then(|i| i.plan.clone()).unwrap();
         assert_eq!(plan.tags, ["sky", "cat"]);
-        assert_eq!(plan.rating, Rating::Sensitive);
+        assert_eq!(plan.rating, Some(Rating::Sensitive));
         assert_eq!(plan.source.as_deref(), Some("https://src.example/1"));
         assert_eq!(plan.autotag, Some(false));
         assert_eq!(q.next(AT_ONCE, MOST_OPEN), [(a, 1)]);
@@ -797,8 +799,18 @@ mod tests {
         start_all(&mut q, &batch(""));
         assert_eq!(status(&q, a), Status::Failed("-bad".into()));
         let plan = q.get(b).and_then(|i| i.plan.clone()).unwrap();
-        assert_eq!(plan.rating, Rating::Explicit);
+        assert_eq!(plan.rating, Some(Rating::Explicit));
         assert_eq!(plan.tags, ["fine", "better"]);
+        // Nobody chose: nothing is sent, and the AI rates it.
+        let mut q = Queue::default();
+        let c = q.add(file("c.png", 10), String::new());
+        let unrated = Batch {
+            rating: None,
+            ..batch("")
+        };
+        start_all(&mut q, &unrated);
+        let plan = q.get(c).and_then(|i| i.plan.clone()).unwrap();
+        assert_eq!(plan.rating, None);
     }
 
     #[test]
@@ -825,7 +837,7 @@ mod tests {
         assert_eq!(*key, u);
         assert_eq!(request.url, "https://cdn.example/a.png");
         assert_eq!(request.tags, ["shared", "own"]);
-        assert_eq!(request.rating, Rating::Sensitive);
+        assert_eq!(request.rating, Some(Rating::Sensitive));
         assert_eq!(request.source, None);
         assert_eq!(request.autotag, Some(false));
         // It isn't sent as a file.
