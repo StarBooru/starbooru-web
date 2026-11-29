@@ -329,10 +329,58 @@ pub fn queued(steps: i32, forward: bool) -> i32 {
     steps.saturating_add(step).clamp(-MOST_QUEUED, MOST_QUEUED)
 }
 
-/// The address of the post before or after, in the same search.
-pub fn neighbour_href(n: Neighbors, forward: bool, q: &str, seed: Option<i64>) -> Option<String> {
-    let id = if forward { n.next } else { n.prev };
-    id.map(|id| route::post(id, q, seed))
+/// Where a step leads from the post on the page: the id of the post, `None`
+/// at the end of the list, or not known yet. The server's answer counts once
+/// it has come; until then the gallery's kept results (`listed`) say, so a
+/// step needn't wait for it.
+pub fn step_target(
+    server: Option<Neighbors>,
+    listed: Option<Option<i64>>,
+    forward: bool,
+) -> Option<Option<i64>> {
+    match server {
+        Some(n) => Some(if forward { n.next } else { n.prev }),
+        None => listed,
+    }
+}
+
+/// How long the viewer stays on a post before it asks for what goes with
+/// it: the related posts, and the posts and pictures on either side. A post
+/// passed by sooner costs nothing more.
+pub const SETTLED_MS: i32 = 250;
+
+/// The ways to fetch pictures ahead after a step (`Some(true)` forward):
+/// on along the way it went, as the post it came from was passed by. A
+/// post just opened may go either way, the next one first.
+pub fn ways_ahead(last_step: Option<bool>) -> &'static [bool] {
+    match last_step {
+        Some(true) => &[true],
+        Some(false) => &[false],
+        None => &[true, false],
+    }
+}
+
+/// Whether the stage would show post `p`'s original, for a picture fetched
+/// ahead: the setting asks for originals, or the stage is in fullscreen on
+/// a screen with more pixels than the sample (`needs_original`).
+pub fn wants_original(
+    p: &Post,
+    originals: bool,
+    full: bool,
+    stage: Option<(f64, f64)>,
+    dpr: Option<f64>,
+) -> bool {
+    originals || (full && needs_original(p, stage, dpr))
+}
+
+/// The picture the stage loads first for post `p`: a picture's sample or
+/// original, as `shown_url` picks; a video's still, its sample, or failing
+/// that the thumbnail. The video itself loads only once it's on the stage.
+pub fn first_picture(p: &Post, original: bool) -> Option<&str> {
+    match p.kind {
+        MediaKind::Video => p.sample_url.as_deref().or(p.thumb_url.as_deref()),
+        MediaKind::Image | MediaKind::Animation => Some(shown_url(p, original)),
+    }
 }
 
 /// Whether Back can go back through history to the gallery, which then
@@ -816,29 +864,12 @@ mod tests {
 
     #[test]
     fn a_neighbour_keeps_the_search_and_its_shuffle() {
-        let n = Neighbors {
-            prev: Some(6),
-            next: Some(4),
-        };
+        assert_eq!(route::post(4, "", None), "/post/4");
+        assert_eq!(route::post(6, " cat dog ", None), "/post/6?q=cat+dog");
         assert_eq!(
-            neighbour_href(n, true, "", None).as_deref(),
-            Some("/post/4")
+            route::post(4, "order:random", Some(-42)),
+            "/post/4?q=order:random&seed=-42"
         );
-        assert_eq!(
-            neighbour_href(n, false, " cat dog ", None).as_deref(),
-            Some("/post/6?q=cat+dog")
-        );
-        assert_eq!(
-            neighbour_href(n, true, "order:random", Some(-42)).as_deref(),
-            Some("/post/4?q=order:random&seed=-42")
-        );
-        // The ends of the list lead nowhere.
-        let first = Neighbors {
-            prev: None,
-            next: Some(2),
-        };
-        assert_eq!(neighbour_href(first, false, "cat", None), None);
-        assert_eq!(neighbour_href(Neighbors::default(), true, "", None), None);
         assert!(back_through_history(Some("cat"), " cat "));
         assert!(back_through_history(Some(""), ""));
         assert!(!back_through_history(Some("cat"), "dog"));
@@ -847,6 +878,76 @@ mod tests {
         assert_eq!(enter_class(Some(true)), "from-next");
         assert_eq!(enter_class(Some(false)), "from-prev");
         assert_eq!(enter_class(None), "");
+    }
+
+    #[test]
+    fn a_step_goes_by_the_server_once_it_has_answered() {
+        let n = Neighbors {
+            prev: Some(6),
+            next: None,
+        };
+        // The server's answer wins over the kept list's.
+        assert_eq!(step_target(Some(n), Some(Some(3)), true), Some(None));
+        assert_eq!(step_target(Some(n), None, false), Some(Some(6)));
+        // Until then, the kept list.
+        assert_eq!(step_target(None, Some(Some(3)), true), Some(Some(3)));
+        assert_eq!(step_target(None, Some(None), false), Some(None));
+        // Neither knows: the step waits.
+        assert_eq!(step_target(None, None, true), None);
+    }
+
+    #[test]
+    fn pictures_are_fetched_ahead_the_way_the_viewer_goes() {
+        assert_eq!(ways_ahead(Some(true)), [true]);
+        assert_eq!(ways_ahead(Some(false)), [false]);
+        assert_eq!(ways_ahead(None), [true, false]);
+    }
+
+    #[test]
+    fn the_picture_fetched_ahead_is_the_one_the_stage_loads() {
+        let p = post();
+        let big = Some((3840.0, 2160.0));
+        assert_eq!(
+            first_picture(&p, wants_original(&p, false, false, big, Some(1.0))),
+            Some("/media/sample/39fb.jpg?exp=1&sig=4")
+        );
+        // Fullscreen on a 4K screen, or originals asked for in Settings.
+        assert!(wants_original(&p, false, true, big, Some(1.0)));
+        assert!(!wants_original(
+            &p,
+            false,
+            true,
+            Some((900.0, 740.0)),
+            Some(1.0)
+        ));
+        assert!(!wants_original(&p, false, true, None, None));
+        assert!(wants_original(&p, true, false, None, None));
+        assert_eq!(
+            first_picture(&p, true),
+            Some("/media/original/39fb.png?exp=1&sig=2")
+        );
+        // A video's still, which is its sample, or else its thumbnail.
+        let video = Post {
+            kind: MediaKind::Video,
+            ..p.clone()
+        };
+        assert_eq!(
+            first_picture(&video, true),
+            Some("/media/sample/39fb.jpg?exp=1&sig=4")
+        );
+        let bare = Post {
+            sample_url: None,
+            ..video.clone()
+        };
+        assert_eq!(
+            first_picture(&bare, false),
+            Some("/media/thumb/39fb.jpg?exp=1&sig=3")
+        );
+        let nothing = Post {
+            thumb_url: None,
+            ..bare
+        };
+        assert_eq!(first_picture(&nothing, false), None);
     }
 
     #[test]

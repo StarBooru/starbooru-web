@@ -7,6 +7,7 @@ mod drop;
 mod sheet;
 mod tiles;
 
+use std::collections::HashSet;
 use std::thread::LocalKey;
 use std::time::Duration;
 
@@ -290,17 +291,21 @@ pub fn Upload() -> impl IntoView {
         })
     });
     let going = Memo::new(|_| activity::with_queue(|q| q.overall().is_some()));
+    // Asked again with every change to the queue, so sets: a folder brings
+    // thousands of tiles.
     let clearable = Memo::new(move |_| {
         keys.with(|keys| {
+            let shown: HashSet<u64> = keys.iter().copied().collect();
             activity::with_queue(|q| {
                 q.items()
                     .iter()
-                    .any(|i| i.status != Status::Sending && keys.contains(&i.key))
+                    .any(|i| i.status != Status::Sending && shown.contains(&i.key))
             })
         }) || job_ids.with(|ids| {
+            let shown: HashSet<i64> = ids.iter().copied().collect();
             activity::with_jobs(|j| {
                 j.iter()
-                    .any(|j| !j.state.is_active() && ids.contains(&j.id))
+                    .any(|j| !j.state.is_active() && shown.contains(&j.id))
             })
         })
     });
@@ -528,6 +533,14 @@ fn UpBar(drafts: Memo<usize>, shown: Memo<Option<Vec<u64>>>) -> impl IntoView {
                 <div class="up-overall">
                     <span class="up-overall-text">{count}</span>
                     <TransferBar progress=progress name=Signal::derive(count) />
+                    <button
+                        type="button"
+                        class="btn text up-stop-all"
+                        on:click=move |_| activity::cancel_all()
+                    >
+                        <Ico icon=Icon::Stop />
+                        {move || t!("upload-stop-all")}
+                    </button>
                 </div>
             </Show>
             <Show when=move || drafts.get() != 0>

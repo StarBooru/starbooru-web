@@ -2,6 +2,11 @@
 //! scroll, an element resize or come near the screen, and scrolling. Each
 //! watcher comes back as a [`Watch`] to stop when its page goes.
 
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use leptos::html::ElementType;
+use leptos::prelude::{NodeRef, on_cleanup};
 use send_wrapper::SendWrapper;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
@@ -110,6 +115,43 @@ pub fn listen_capture(
         );
         drop(closure);
     })
+}
+
+/// Stops a picture still on its way. The browser goes on downloading one
+/// taken off the page, and the pictures wanted next wait behind it.
+pub fn stop_picture(img: &web_sys::HtmlImageElement) {
+    if !img.complete() {
+        let _ = img.remove_attribute("src");
+    }
+}
+
+/// Stops a video or a sound and lets go of its file, so its download ends
+/// and the connection is free for what comes next.
+pub fn stop_media(media: &web_sys::HtmlMediaElement) {
+    let _ = media.pause();
+    let _ = media.remove_attribute("src");
+    media.load();
+}
+
+/// Runs `stop` on the element `node` holds once the view it's made in goes,
+/// such as [`stop_picture`]. It keeps the element itself, as the node
+/// reference may be gone by then.
+pub fn stop_when_gone<E>(node: NodeRef<E>, stop: fn(&E::Output))
+where
+    E: ElementType,
+    E::Output: JsCast + Clone + 'static,
+{
+    let kept = Rc::new(RefCell::new(None::<E::Output>));
+    node.on_load({
+        let kept = Rc::clone(&kept);
+        move |el| *kept.borrow_mut() = Some(el)
+    });
+    let kept = SendWrapper::new(kept);
+    on_cleanup(move || {
+        if let Some(el) = kept.borrow_mut().take() {
+            stop(&el);
+        }
+    });
 }
 
 /// Waits `ms` milliseconds.

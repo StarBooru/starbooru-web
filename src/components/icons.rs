@@ -108,6 +108,8 @@ pub enum Icon {
     Sparkle,
     Star,
     StarOutline,
+    /// Stopping what is on its way.
+    Stop,
     ThumbDown,
     ThumbUp,
     /// Explore's Trending.
@@ -372,6 +374,10 @@ impl Icon {
                 "2",
                 "M11.784 2.87a.25.25 0 0 1 .432 0l2.961 5.085a.25.25 0 0 0 .164.119l5.75 1.245a.25.25 0 0 1 .134.41l-3.92 4.388a.25.25 0 0 0-.063.192l.593 5.854a.25.25 0 0 1-.35.254l-5.384-2.373a.25.25 0 0 0-.202 0l-5.384 2.373a.25.25 0 0 1-.35-.254l.593-5.854a.25.25 0 0 0-.062-.192L2.776 9.73a.25.25 0 0 1 .133-.411l5.75-1.245a.25.25 0 0 0 .164-.119z",
             ),
+            // A square with round corners, drawn here.
+            Icon::Stop => Shape::Fill(
+                "M8.5 5.5h7a3 3 0 0 1 3 3v7a3 3 0 0 1-3 3h-7a3 3 0 0 1-3-3v-7a3 3 0 0 1 3-3z",
+            ),
             Icon::ThumbDown => Shape::Fill(
                 "M3 16q-.8 0-1.4-.6T1 14v-2q0-.175.037-.375t.113-.375l3-7.05q.225-.5.75-.85T6 3h8q.825 0 1.413.587T16 5v10.175q0 .4-.162.763t-.438.637l-5.425 5.4q-.375.35-.887.425t-.988-.175t-.687-.7t-.088-.925L8.45 16zM20 3q.825 0 1.413.588T22 5v9q0 .825-.587 1.413T20 16t-1.412-.587T18 14V5q0-.825.588-1.412T20 3",
             ),
@@ -449,7 +455,7 @@ pub fn Ico(icon: Icon, #[prop(default = 24)] size: u32) -> impl IntoView {
 mod tests {
     use super::*;
 
-    const ALL: [Icon; 82] = [
+    const ALL: [Icon; 83] = [
         Icon::Add,
         Icon::ArrowBack,
         Icon::Article,
@@ -520,6 +526,7 @@ mod tests {
         Icon::Sparkle,
         Icon::Star,
         Icon::StarOutline,
+        Icon::Stop,
         Icon::ThumbDown,
         Icon::ThumbUp,
         Icon::TrendingUp,

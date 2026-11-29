@@ -19,9 +19,11 @@ mod tag_votes;
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::future::Future;
 use std::sync::Arc;
 
 use chrono::{DateTime, Utc};
+use futures_util::future::{AbortHandle, Abortable};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use leptos_router::NavigateOptions;
@@ -59,7 +61,8 @@ use crate::logic::settings::{Group, anchored};
 use crate::logic::stars::next_stars;
 use crate::logic::tags::may_edit_post;
 use crate::logic::viewer::{
-    back_through_history, download_name, needs_original, neighbour_href, queued, shown_url,
+    SETTLED_MS, back_through_history, download_name, first_picture, needs_original, queued,
+    shown_url, step_target, wants_original, ways_ahead,
 };
 use crate::logic::votes::{Ballot, Tally, next_vote};
 use crate::logic::zoom::Zoom;
@@ -73,7 +76,8 @@ const WARM: usize = 4;
 
 thread_local! {
     static POSTS: RefCell<VecDeque<Arc<Post>>> = const { RefCell::new(VecDeque::new()) };
-    static WARMED: RefCell<VecDeque<web_sys::HtmlImageElement>> = const { RefCell::new(VecDeque::new()) };
+    /// Each with the post it's of.
+    static WARMED: RefCell<VecDeque<(i64, web_sys::HtmlImageElement)>> = const { RefCell::new(VecDeque::new()) };
     /// The search of the gallery the viewer was opened from, for its Back.
     static OPENED_FROM: RefCell<Option<String>> = const { RefCell::new(None) };
 }
@@ -115,7 +119,7 @@ pub fn forget_kept(ids: &[i64]) {
 /// entries of the blacklist it matches.
 pub fn forget_all_kept() {
     POSTS.with_borrow_mut(VecDeque::clear);
-    WARMED.with_borrow_mut(VecDeque::clear);
+    cool(|_| false);
 }
 
 /// The gallery is opening `post`, from its results for `q`: the viewer shows
@@ -130,54 +134,79 @@ fn absolute(path: &str) -> String {
     api::client().map_or_else(|| path.to_owned(), |c| c.absolute(path))
 }
 
-/// Asks for `p`'s picture ahead, so stepping to it shows it at once.
-fn warm(p: &Post) {
-    let path = match p.kind {
-        MediaKind::Video => p.thumb_url.as_deref(),
-        MediaKind::Image | MediaKind::Animation => {
-            Some(shown_url(p, store::prefs_untracked().originals))
-        }
-    };
-    let Some(path) = path else {
+/// A copy of post `id` to show at once: one kept here, or the gallery's
+/// for search `q`.
+fn copy_of(id: i64, q: &str) -> Option<Arc<Post>> {
+    kept(id).or_else(|| gallery::copy_of(q, id))
+}
+
+/// Whether the copy of post `id` kept here is whole, with its tags'
+/// details, so it needn't be asked for ahead.
+fn kept_whole(id: i64) -> bool {
+    kept(id).is_some_and(|p| !p.tag_details.is_empty() || p.tags.is_empty())
+}
+
+/// Asks for the picture `path` of post `id` ahead, so stepping to it shows
+/// it at once.
+fn warm(id: i64, path: &str) {
+    let src = absolute(path);
+    let had = WARMED.with_borrow(|warm| warm.iter().any(|(_, img)| img.src() == src));
+    if had {
         return;
-    };
+    }
     let Ok(img) = web_sys::HtmlImageElement::new() else {
         return;
     };
     img.set_decoding("async");
-    img.set_src(&absolute(path));
+    img.set_src(&src);
     WARMED.with_borrow_mut(|warm| {
-        warm.push_back(img);
+        warm.push_back((id, img));
         while warm.len() > WARM {
-            warm.pop_front();
+            if let Some((_, gone)) = warm.pop_front() {
+                dom::stop_picture(&gone);
+            }
         }
     });
 }
 
-/// Fetches the posts around one ahead, with their pictures, unless the
-/// battery saver is on. A picture the blacklist covers in search `q` isn't
-/// asked for.
-fn fetch_ahead(n: Neighbors, q: String) {
-    if power::active_untracked() {
-        return;
-    }
-    let warm_shown = move |p: &Post| {
-        if hidden_by(p, &q).is_empty() {
-            warm(p);
-        }
-    };
-    for id in [n.next, n.prev].into_iter().flatten() {
-        if let Some(p) = kept(id).filter(|p| !p.tag_details.is_empty() || p.tags.is_empty()) {
-            warm_shown(&p);
-            continue;
-        }
-        let warm_shown = warm_shown.clone();
-        spawn_local(async move {
-            if let Ok(p) = api::call(move |c| async move { c.post(id).await }).await {
-                warm_shown(&p);
-                keep(Arc::new(p));
+/// Stops the pictures fetched ahead that haven't come and whose post
+/// `keep` no longer wants, and lets them go.
+fn cool(keep: impl Fn(i64) -> bool) {
+    WARMED.with_borrow_mut(|warm| {
+        warm.retain(|(id, img)| {
+            let stays = img.complete() || keep(*id);
+            if !stays {
+                dom::stop_picture(img);
             }
+            stays
         });
+    });
+}
+
+/// Requests made for the post on the page, dropped once it has moved on, so
+/// nothing more of a post passed by is downloaded.
+#[derive(Clone, Copy)]
+struct Flights(StoredValue<Vec<AbortHandle>>);
+
+impl Flights {
+    fn new() -> Self {
+        Self(StoredValue::new(Vec::new()))
+    }
+
+    /// `work`, until the next [`Flights::land`]: an error once dropped.
+    fn carry<F: Future>(self, work: F) -> Abortable<F> {
+        let (handle, registration) = AbortHandle::new_pair();
+        self.0.try_update_value(|all| all.push(handle));
+        Abortable::new(work, registration)
+    }
+
+    /// Drops every request on its way.
+    fn land(self) {
+        if let Some(all) = self.0.try_update_value(std::mem::take) {
+            for handle in all {
+                handle.abort();
+            }
+        }
     }
 }
 
@@ -188,6 +217,11 @@ fn hidden_by(p: &Post, q: &str) -> Vec<String> {
         return Vec::new();
     }
     blacklist::with_above(|above| still_hidden(&p.blacklisted, q, &p.tag_details, above))
+}
+
+/// Whether the blacklist covers the post on the page, opened from search `q`.
+fn covered_now(post: RwSignal<Option<Arc<Post>>>, q: &str) -> bool {
+    post.with_untracked(|p| p.as_deref().is_some_and(|p| !hidden_by(p, q).is_empty()))
 }
 
 /// What the page can show.
@@ -269,6 +303,19 @@ pub fn PostView() -> impl IntoView {
     // The post whose neighbours are being asked for, so a press doesn't ask
     // twice.
     let asking = StoredValue::new(None::<i64>);
+    let flights = Flights::new();
+    // The post the viewer has stayed on a moment, and the post whose picture
+    // the stage has finished loading: what's around one waits for both.
+    let rested = StoredValue::new(None::<i64>);
+    let pictured = StoredValue::new(None::<i64>);
+    // The posts around asked for already, for the post on the page.
+    let asked_ahead = StoredValue::new(Vec::<i64>::new());
+    // The post stepped to with no copy to show, until it comes.
+    let awaited = RwSignal::new(None::<i64>);
+    on_cleanup(move || {
+        flights.land();
+        cool(|_| false);
+    });
     // Votes show at once and go to the server one at a time, the latest
     // press winning. `vote_before` is the post's tallies before the first
     // press the server hasn't answered, to put back if it fails.
@@ -306,14 +353,87 @@ pub fn PostView() -> impl IntoView {
         }
     };
 
-    // The address of the post before or after, in the same search. Stepping
-    // replaces the address, so Back leaves the viewer.
-    let href = move |n: Neighbors, forward: bool| {
-        neighbour_href(n, forward, &q.get_untracked(), seed.get_untracked())
-    };
-    let step_to = move |to: String, forward: bool| {
+    // The address of post `to`, in the same search. Stepping replaces the
+    // address, so Back leaves the viewer.
+    let step_to = move |to: i64, forward: bool| {
         enter.set(Some(forward));
-        go.run((to, true));
+        let q = q.get_untracked();
+        go.run((route::post(to, &q, seed.get_untracked()), true));
+    };
+    // Where a step from post `of` leads: the server's answer once it has
+    // come, else the gallery's kept results; `None` while neither knows.
+    let way = move |of: i64, forward: bool| {
+        let server = neighbours.with_untracked(|n| n.filter(|(at, _)| *at == of).map(|(_, n)| n));
+        let listed = gallery::beside(&q.get_untracked(), seed.get_untracked(), of, forward).id();
+        step_target(server, listed, forward)
+    };
+    // Both ways from post `of`, as far as they're known.
+    let around = move |of: i64| Neighbors {
+        prev: way(of, false).flatten(),
+        next: way(of, true).flatten(),
+    };
+
+    // The pictures on either side, the way the viewer is going, once the
+    // stage's own picture has come: they'd only slow it down before. One the
+    // blacklist covers in this search isn't asked for.
+    let warm_around = move || {
+        let Some(current) = id.try_get_untracked().flatten() else {
+            return;
+        };
+        let ready = pictured.get_value() == Some(current)
+            || post.with_untracked(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.id == current && p.kind == MediaKind::Video)
+            })
+            || covered_now(post, &q.get_untracked());
+        if rested.get_value() != Some(current) || !ready || power::active_untracked() {
+            return;
+        }
+        let n = around(current);
+        let search = q.get_untracked();
+        let size = dom::window_size();
+        let dpr = web_sys::window().map(|w| w.device_pixel_ratio());
+        let originals = store::prefs_untracked().originals;
+        let full = full.get_untracked();
+        for &forward in ways_ahead(enter.get_untracked()) {
+            let Some(p) = (if forward { n.next } else { n.prev }).and_then(|o| copy_of(o, &search))
+            else {
+                continue;
+            };
+            if !hidden_by(&p, &search).is_empty() {
+                continue;
+            }
+            let original = wants_original(&p, originals, full, Some(size), dpr);
+            if let Some(path) = first_picture(&p, original) {
+                warm(p.id, path);
+            }
+        }
+    };
+    // What goes with the post once the viewer has stayed on it, unless the
+    // battery saver is on: the posts on either side, whole, and their
+    // pictures. Asked again as more of it becomes known.
+    let ahead = move || {
+        let Some(current) = id.try_get_untracked().flatten() else {
+            return;
+        };
+        if rested.get_value() != Some(current) || power::active_untracked() {
+            return;
+        }
+        let n = around(current);
+        for other in [n.next, n.prev].into_iter().flatten() {
+            if kept_whole(other) || asked_ahead.with_value(|a| a.contains(&other)) {
+                continue;
+            }
+            asked_ahead.update_value(|a| a.push(other));
+            let work = flights.carry(api::call(move |c| async move { c.post(other).await }));
+            spawn_local(async move {
+                if let Ok(Ok(p)) = work.await {
+                    keep(Arc::new(p));
+                    warm_around();
+                }
+            });
+        }
+        warm_around();
     };
 
     // Presses wait here until the post's neighbours are known.
@@ -325,27 +445,29 @@ pub fn PostView() -> impl IntoView {
         let Some(current) = id.get_untracked() else {
             return;
         };
-        let Some((_, n)) = neighbours.get_untracked().filter(|(of, _)| *of == current) else {
-            return;
-        };
-        match href(n, pending > 0) {
-            Some(to) => {
+        match way(current, pending > 0) {
+            None => {}
+            Some(Some(to)) => {
                 steps.set_value(pending - pending.signum());
                 step_to(to, pending > 0);
             }
-            None => steps.set_value(0),
+            Some(None) => steps.set_value(0),
         }
     };
     // Asks for post `id`'s neighbours. Not knowing them leaves both ways
     // open, and the next press asks again; a press waiting on them hears why
-    // they didn't come.
+    // they didn't come. Dropped once the page moves on.
     let ask_neighbours = move |id: i64| {
         let at = generation.get_value();
         asking.set_value(Some(id));
         let (search, shuffle) = (q.get_untracked(), seed.get_untracked());
+        let work = flights.carry(api::call(move |c| async move {
+            c.neighbors(id, &search, shuffle).await
+        }));
         spawn_local(async move {
-            let result =
-                api::call(move |c| async move { c.neighbors(id, &search, shuffle).await }).await;
+            let Ok(result) = work.await else {
+                return;
+            };
             if generation.try_get_value() != Some(at) {
                 return;
             }
@@ -354,7 +476,7 @@ pub fn PostView() -> impl IntoView {
                 Ok(n) => {
                     neighbours.set(Some((id, n)));
                     drain();
-                    fetch_ahead(n, q.get_untracked());
+                    ahead();
                 }
                 Err(message) => {
                     if steps.get_value() != 0 {
@@ -377,12 +499,14 @@ pub fn PostView() -> impl IntoView {
             return;
         }
         steps.update_value(|s| *s = queued(*s, forward));
-        if let Some(current) = id.get_untracked() {
-            let known = neighbours.with_untracked(|n| n.is_some_and(|(of, _)| of == current));
-            if !known && asking.get_value() != Some(current) {
-                action_error.set(None);
-                ask_neighbours(current);
-            }
+        let pending = steps.get_value();
+        if let Some(current) = id.get_untracked()
+            && pending != 0
+            && way(current, pending > 0).is_none()
+            && asking.get_value() != Some(current)
+        {
+            action_error.set(None);
+            ask_neighbours(current);
         }
         drain();
     });
@@ -390,6 +514,13 @@ pub fn PostView() -> impl IntoView {
     let load = move |id: i64| {
         generation.update_value(|g| *g = g.wrapping_add(1));
         let at = generation.get_value();
+        // Nothing more of the post before, unless it's next to this one.
+        flights.land();
+        asking.set_value(None);
+        rested.set_value(None);
+        asked_ahead.set_value(Vec::new());
+        let near = around(id);
+        cool(|of| of == id || Some(of) == near.prev || Some(of) == near.next);
         zoom.set(Zoom::default());
         original.set(false);
         problem.set(None);
@@ -402,37 +533,76 @@ pub fn PostView() -> impl IntoView {
         sharing.set(None);
         reversing.set(None);
         gallery::viewed(&q.get_untracked(), id);
-        if post.with_untracked(|p| p.as_ref().map(|p| p.id)) != Some(id)
-            && let Some(quick) = kept(id)
-        {
+        // A copy shows at once, and Explore lists it as opened: the post's
+        // own answer may never come if the viewer moves on first.
+        let on_page = post.with_untracked(|p| p.as_ref().map(|p| p.id)) == Some(id);
+        let quick = (!on_page)
+            .then(|| copy_of(id, &q.get_untracked()))
+            .flatten();
+        let copied = quick.is_some();
+        awaited.set((!on_page && !copied).then_some(id));
+        if let Some(quick) = quick {
+            if !quick.deleted {
+                store::opened_post(id);
+            }
             post.set(Some(quick));
         }
+        let fresh = move || {
+            let work = flights.carry(api::fetch(move |c| async move { c.post(id).await }));
+            spawn_local(async move {
+                let Ok(result) = work.await else {
+                    return;
+                };
+                if generation.try_get_value() != Some(at) {
+                    return;
+                }
+                match result {
+                    Ok(p) => {
+                        // Explore lists what was opened, as long as it's live.
+                        if p.deleted {
+                            store::forget_opened(&[id]);
+                        } else {
+                            store::opened_post(id);
+                        }
+                        let p = Arc::new(p);
+                        keep(Arc::clone(&p));
+                        post.set(Some(p));
+                    }
+                    Err(failure) => {
+                        if failure.missing {
+                            store::forget_opened(&[id]);
+                        }
+                        problem.set(Some(failure));
+                    }
+                }
+            });
+        };
+        // With a copy on the page and both ways known from the gallery, the
+        // server is asked only once the viewer stays: a post passed by in
+        // a flick costs no requests but its picture.
+        let known = way(id, true).is_some() && way(id, false).is_some();
+        if !copied {
+            fresh();
+        }
+        if !known {
+            ask_neighbours(id);
+        }
+        let wait = flights.carry(dom::sleep(SETTLED_MS));
         spawn_local(async move {
-            let result = api::fetch(move |c| async move { c.post(id).await }).await;
-            if generation.try_get_value() != Some(at) {
+            if wait.await.is_err() || generation.try_get_value() != Some(at) {
                 return;
             }
-            match result {
-                Ok(p) => {
-                    // Explore lists what was opened, as long as it's live.
-                    if p.deleted {
-                        store::forget_opened(&[id]);
-                    } else {
-                        store::opened_post(id);
-                    }
-                    let p = Arc::new(p);
-                    keep(Arc::clone(&p));
-                    post.set(Some(p));
-                }
-                Err(failure) => {
-                    if failure.missing {
-                        store::forget_opened(&[id]);
-                    }
-                    problem.set(Some(failure));
-                }
+            if copied {
+                fresh();
             }
+            if known && asking.get_value() != Some(id) {
+                ask_neighbours(id);
+            }
+            rested.set_value(Some(id));
+            ahead();
         });
-        ask_neighbours(id);
+        // Presses made meanwhile go on at once where the way is known.
+        drain();
     };
     // The post again, for fresh addresses when its file didn't load, and
     // then `reload` loads the file. The editors stay as they are.
@@ -441,8 +611,11 @@ pub fn PostView() -> impl IntoView {
             return;
         };
         let at = generation.get_value();
+        let work = flights.carry(api::fetch(move |c| async move { c.post(id).await }));
         spawn_local(async move {
-            let result = api::fetch(move |c| async move { c.post(id).await }).await;
+            let Ok(result) = work.await else {
+                return;
+            };
             if generation.try_get_value() != Some(at) {
                 return;
             }
@@ -477,6 +650,16 @@ pub fn PostView() -> impl IntoView {
             (None, false) => Mode::Waiting,
             (Some(_), _) => Mode::Ready,
         }
+    });
+    // Stepped to a post with no copy to show: until it comes, the stage
+    // holds its place, and the rest of the page, still the post before's,
+    // stands back and takes no presses.
+    let arriving = Memo::new(move |_| {
+        let wanted = awaited.get();
+        mode.get() == Mode::Ready
+            && wanted.is_some()
+            && wanted == id.get()
+            && post.with(|p| p.as_ref().map(|p| p.id)) != wanted
     });
 
     // What the stage shows: the smaller copy unless the original is wanted.
@@ -556,13 +739,14 @@ pub fn PostView() -> impl IntoView {
         }
     });
 
-    let known = move || {
-        let current = id.get();
-        neighbours.with(|n| n.filter(|(of, _)| Some(*of) == current).map(|(_, n)| n))
-    };
     // Until the neighbours are known, either way may be open.
-    let first = Signal::derive(move || known().is_some_and(|n| n.prev.is_none()));
-    let last = Signal::derive(move || known().is_some_and(|n| n.next.is_none()));
+    let end = move |forward: bool| {
+        neighbours.track();
+        id.get()
+            .is_some_and(|current| way(current, forward) == Some(None))
+    };
+    let first = Signal::derive(move || end(false));
+    let last = Signal::derive(move || end(true));
 
     let delete = move || {
         let Some(p) = post.get_untracked() else {
@@ -574,11 +758,9 @@ pub fn PostView() -> impl IntoView {
         }
         busy.set(true);
         action_error.set(None);
+        let current = id;
         let id = p.id;
-        let next = neighbours
-            .get_untracked()
-            .filter(|(of, _)| *of == id)
-            .and_then(|(_, n)| href(n, true));
+        let next = way(id, true).flatten();
         spawn_local(async move {
             let result = api::call(move |c| async move { c.delete_post(id).await }).await;
             busy.try_set(false);
@@ -589,8 +771,11 @@ pub fn PostView() -> impl IntoView {
                     notify_undo(t!("press-deleted"), t!("press-undo"), move || {
                         trash::undo_delete(vec![id]);
                     });
-                    // Only if the page is still on it.
-                    if post.try_with_untracked(|p| p.as_ref().map(|p| p.id)) == Some(Some(id)) {
+                    // Only if the page is still on it, and hasn't stepped on
+                    // to a post still coming.
+                    if post.try_with_untracked(|p| p.as_ref().map(|p| p.id)) == Some(Some(id))
+                        && current.try_get_untracked() == Some(Some(id))
+                    {
                         match next {
                             Some(next) => step_to(next, true),
                             None => back(),
@@ -977,12 +1162,21 @@ pub fn PostView() -> impl IntoView {
         }
     };
 
-    let shown = Memo::new(move |_| post.with(|p| p.as_deref().map(Shown::of)));
+    let shown = Memo::new(move |_| {
+        if arriving.get() {
+            return id.get().map(Shown::coming);
+        }
+        post.with(|p| p.as_deref().map(Shown::of))
+    });
+    // The cover is the post before's while the next one comes.
+    let stage_covered = Memo::new(move |_| covered.get() && !arriving.get());
     // Faces show on a still picture the blacklist doesn't cover. The
     // server cuts an animation's or a video's from a frame the stage may not
     // be showing.
     let on_picture = Memo::new(move |_| {
-        !covered.get() && post.with(|p| p.as_ref().is_some_and(|p| p.kind == MediaKind::Image))
+        !covered.get()
+            && !arriving.get()
+            && post.with(|p| p.as_ref().is_some_and(|p| p.kind == MediaKind::Image))
     });
     let picture = Picture {
         src: Signal::derive(move || on_picture.get().then(|| src.get())),
@@ -1011,7 +1205,11 @@ pub fn PostView() -> impl IntoView {
     let ready = move || {
         let post = Signal::derive(move || post.get());
         view! {
-            <div class="page post-layout" class:full-open=move || full.get()>
+            <div
+                class="page post-layout"
+                class:full-open=move || full.get()
+                class:arriving=move || arriving.get()
+            >
                 <PostGlow thumb=thumb />
                 <TagPress q=q />
                 <div class="post-main">
@@ -1034,7 +1232,14 @@ pub fn PostView() -> impl IntoView {
                         on_back=Callback::new(move |()| back())
                         on_edit=start_edit
                         on_retry=refetch
-                        covered=covered
+                        covered=stage_covered
+                        on_loaded=Callback::new(move |key: String| {
+                            if let Ok(of) = key.parse::<i64>()
+                                && pictured.try_set_value(Some(of)).is_none()
+                            {
+                                ahead();
+                            }
+                        })
                         over=ViewFn::from(move || {
                             on_picture
                                 .get()
@@ -1065,6 +1270,7 @@ pub fn PostView() -> impl IntoView {
                     />
                     <PostBar
                         post=post
+                        stale=arriving
                         busy=busy
                         video_editing=video_editing
                         on_vote=vote
@@ -1113,7 +1319,7 @@ pub fn PostView() -> impl IntoView {
                         })
                     />
                 </div>
-                <aside class="side">
+                <aside class="side" inert=move || arriving.get()>
                     {move || {
                         if editing.get() {
                             post.get_untracked()
@@ -1301,6 +1507,9 @@ fn show_people() {
 #[component]
 fn PostBar(
     post: Signal<Option<Arc<Post>>>,
+    /// The post before's, while the next one comes: it takes no presses.
+    #[prop(into)]
+    stale: Signal<bool>,
     busy: RwSignal<bool>,
     video_editing: Signal<bool>,
     on_vote: Callback<i16>,
@@ -1474,6 +1683,7 @@ fn PostBar(
         <div
             class="post-bar glass float"
             class:starred=move || stars.get()
+            inert=move || stale.get()
             role="toolbar"
             aria-label=move || t!("post-actions")
         >

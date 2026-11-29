@@ -1215,6 +1215,16 @@ upload-stopped = Cancelled
 upload-failed = Failed
 upload-known = Already here
 upload-known-post = Already here as post #{ $id }
+upload-known-at = #{ $id }, already here
+upload-restored = Back from the recycle bin
+upload-restored-post = Post #{ $id } is back from the recycle bin
+upload-show = Show
+upload-stop-all = Stop all
+upload-stopped-all =
+    { $count ->
+        [one] 1 upload stopped
+       *[other] { $count } uploads stopped
+    }
 upload-open-post = Open post #{ $id }
 upload-too-big = Bigger than this server takes ({ $max } at most).
 upload-unsupported = This server only takes an image or a video in a format it knows.
@@ -1248,6 +1258,7 @@ activity-imported =
         [one] 1 post imported
        *[other] { $count } posts imported
     }
+activity-restored = { $count } back from the recycle bin
 activity-known = { $count } already here
 activity-failed = { $count } failed
 

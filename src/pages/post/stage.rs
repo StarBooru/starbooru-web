@@ -13,7 +13,7 @@ use starbooru_core::{MediaKind, Post};
 use wasm_bindgen::JsCast;
 use web_sys::{Element, KeyboardEvent, WheelEvent};
 
-use crate::components::banner::ErrorBanner;
+use crate::components::banner::{ErrorBanner, Spinner};
 use crate::components::icons::{Ico, Icon};
 use crate::components::player::Player;
 use crate::dom::{self, call_quietly};
@@ -92,6 +92,8 @@ pub struct Shown {
     pub poster: Option<String>,
     /// The stage's name for a screen reader.
     pub label: String,
+    /// Still on its way, with nothing yet to show of it but its place.
+    pub coming: bool,
 }
 
 impl Shown {
@@ -105,6 +107,21 @@ impl Shown {
             alt: p.tags.join(" "),
             poster: p.sample_url.as_deref().map(super::absolute),
             label: t!("post-number", id = p.id),
+            coming: false,
+        }
+    }
+
+    /// Post `id`, stepped to before anything of it is known.
+    pub fn coming(id: i64) -> Self {
+        Self {
+            key: id.to_string(),
+            kind: MediaKind::Image,
+            size: None,
+            tint: None,
+            alt: String::new(),
+            poster: None,
+            label: t!("post-number", id = id),
+            coming: true,
         }
     }
 }
@@ -160,9 +177,12 @@ pub fn Stage(
     /// What lies over the picture, in its own box: the people's faces.
     #[prop(optional)]
     over: Option<ViewFn>,
+    /// Hears the key of the post whose picture has loaded, or failed to.
+    #[prop(optional)]
+    on_loaded: Option<Callback<String>>,
 ) -> impl IntoView {
     let stage: NodeRef<html::Section> = NodeRef::new();
-    let kind = Memo::new(move |_| shown.with(|s| s.as_ref().map(|s| s.kind)));
+    let kind = Memo::new(move |_| shown.with(|s| s.as_ref().filter(|s| !s.coming).map(|s| s.kind)));
     let zoomable = move || !covered.get() && kind.get().is_some_and(|k| k != MediaKind::Video);
     let fingers = StoredValue::new_local(Fingers::default());
     let dragging = RwSignal::new(false);
@@ -549,7 +569,11 @@ pub fn Stage(
     };
 
     // The media, made anew for each post so its entrance plays.
-    let media_key = Memo::new(move |_| shown.with(|s| s.as_ref().map(|s| (s.key.clone(), s.kind))));
+    let media_key =
+        Memo::new(move |_| shown.with(|s| s.as_ref().map(|s| (s.key.clone(), s.kind, s.coming))));
+    // The post drawn last, and whether only its place was: once it has come,
+    // it takes that place without coming in again.
+    let drawn = StoredValue::new(None::<(String, bool)>);
     let failed = RwSignal::new(false);
     // Another post, or new addresses for this one: no longer failed.
     Effect::watch(
@@ -586,8 +610,24 @@ pub fn Stage(
                     .into_any(),
             );
         }
-        let (_, kind) = media_key.get()?;
-        let entrance = enter_class(enter.get_untracked());
+        let (key, kind, coming) = media_key.get()?;
+        let arrived = drawn.with_value(|d| d.as_ref() == Some(&(key.clone(), true)));
+        drawn.set_value(Some((key.clone(), coming)));
+        let entrance = if arrived {
+            "arrived"
+        } else {
+            enter_class(enter.get_untracked())
+        };
+        if coming {
+            return Some(
+                view! {
+                    <div class=format!("stage-coming {entrance}")>
+                        <Spinner />
+                    </div>
+                }
+                .into_any(),
+            );
+        }
         let size = shown.with_untracked(|s| s.as_ref().and_then(|s| s.size));
         // Checked again here: it goes into a style attribute.
         let colour = shown.with_untracked(|s| {
@@ -641,6 +681,16 @@ pub fn Stage(
             }
             MediaKind::Image | MediaKind::Animation => {
                 let loaded = RwSignal::new(false);
+                // A post passed by before its picture came takes nothing
+                // more of the connection from the next one.
+                let picture: NodeRef<html::Img> = NodeRef::new();
+                dom::stop_when_gone(picture, dom::stop_picture);
+                let done = move || {
+                    if let Some(heard) = on_loaded {
+                        heard.try_run(key.clone());
+                    }
+                };
+                let failed_too = done.clone();
                 let style = move || {
                     let mut style = zoom.with(Zoom::css);
                     style.push_str(&fit_style(size));
@@ -655,6 +705,7 @@ pub fn Stage(
                 view! {
                     <img
                         id="stage-img"
+                        node_ref=picture
                         class=entrance
                         class:loading=move || !loaded.get()
                         src=move || if failed.get() { thumb.get() } else { Some(src.get()) }
@@ -663,8 +714,14 @@ pub fn Stage(
                         decoding="async"
                         fetchpriority="high"
                         style=style
-                        on:load=move |_| loaded.set(true)
-                        on:error=move |_| failed.set(true)
+                        on:load=move |_| {
+                            loaded.set(true);
+                            done();
+                        }
+                        on:error=move |_| {
+                            failed.set(true);
+                            failed_too();
+                        }
                     />
                 }
                 .into_any()

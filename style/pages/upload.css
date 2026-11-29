@@ -107,7 +107,27 @@
 .up-progress .transfer { flex: 1; gap: 8px; }
 .up-progress .transfer-text { color: var(--on-scrim); font-size: 12px; }
 .up-progress .meter { background: oklch(from var(--on-scrim) l c h / 0.25); }
-.up-state { color: var(--on-scrim); font-size: 12px; font-weight: 600; }
+.up-state { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--on-scrim); font-size: 12px; font-weight: 600; }
+/* The stop at the end of a file's progress, where the eye already is. */
+.up-progress:has(.up-stop) { padding-right: 2px; }
+.up-stop {
+  flex: none; display: grid; place-items: center; width: 28px; height: 28px; margin: -2px 0 -2px 6px; padding: 0;
+  border: 0; border-radius: 999px; background: oklch(from var(--on-scrim) l c h / 0.16); color: var(--on-scrim);
+  cursor: pointer; pointer-events: auto;
+  transition: transform var(--fast) var(--ease-spring), background-color var(--fast) var(--ease);
+}
+.up-stop:hover { background: var(--danger); color: var(--on-primary); }
+.up-stop:active { transform: scale(0.88); }
+/* A finished tile says along its foot where the file went, and leads there.
+   A narrow tile takes two lines, so the post's number still shows. */
+.up-landed { gap: 4px; border-radius: 14px; color: var(--on-scrim); animation: fade-in var(--med) var(--ease); }
+.up-landed .up-state {
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; white-space: normal; line-height: 1.25;
+}
+.up-landed.ok { background: var(--primary); }
+.up-landed.ok, .up-landed.ok .up-state { color: var(--on-primary); }
+.up-tile:hover .up-landed { background: oklch(from var(--scrim) l c h / 0.85); }
+.up-tile:hover .up-landed.ok { background: oklch(from var(--primary) l c h / 0.88); }
 
 /* ---------- the floating bar ---------- */
 
@@ -116,6 +136,8 @@
 .up-overall { flex: 1 1 100%; display: flex; align-items: center; gap: 12px; min-width: 0; padding: 2px 8px; }
 .up-overall .transfer { flex: 1; }
 .up-overall-text { flex: none; font-size: 14px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.btn.text.up-stop-all { flex: none; color: var(--on-surface-2); }
+.btn.text.up-stop-all:hover:not(:disabled), .btn.text.up-stop-all:focus-visible { background: var(--danger); color: var(--on-primary); }
 .up-form { flex: 1 1 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .up-tags { position: relative; flex: 3 1 220px; min-width: 0; }
 .up-tags textarea {

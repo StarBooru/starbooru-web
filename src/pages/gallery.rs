@@ -39,9 +39,9 @@ use crate::components::thumb::Thumb;
 use crate::dom;
 use crate::logic::bulk::Selection;
 use crate::logic::gallery::{
-    List, Lists, MAX_RESTORE, PAGE_SIZE, SORTS, Seeds, colored, current_color, current_sort,
-    is_random, merge_head, mix_seed, mostly_hidden, page_after_restore, rest, restore_request,
-    single_tag, sorted, title, to_middle,
+    Beside, List, Lists, MAX_RESTORE, PAGE_SIZE, SORTS, Seeds, colored, current_color,
+    current_sort, is_random, merge_head, mix_seed, mostly_hidden, page_after_restore, rest,
+    restore_request, restored, single_tag, sorted, title, to_middle,
 };
 use crate::logic::layout::{self, Layout, TILE_GAP};
 use crate::logic::saved::Kind;
@@ -115,6 +115,20 @@ pub fn kept_first(q: &str) -> Option<Option<Arc<Post>>> {
 
 fn keep_list(list: List) {
     LISTS.with_borrow_mut(|l| l.keep(list));
+}
+
+/// The post next to post `id` in the results kept for search `q` (and its
+/// shuffle `seed`), for the viewer to step to without waiting for the server.
+pub fn beside(q: &str, seed: Option<i64>, id: i64, forward: bool) -> Beside {
+    let owner = store::owner();
+    LISTS.with_borrow(|l| l.beside(q, seed, &owner, id, forward, Utc::now()))
+}
+
+/// A copy of post `id` from the results kept for search `q`, for the viewer
+/// to show while it asks for the post.
+pub fn copy_of(q: &str, id: i64) -> Option<Arc<Post>> {
+    let owner = store::owner();
+    LISTS.with_borrow(|l| l.copy_of(q, &owner, id, Utc::now()))
 }
 
 thread_local! {
@@ -549,6 +563,8 @@ pub fn Gallery() -> impl IntoView {
     };
 
     // Loads as far as the user had got, in big pages, and goes back there.
+    // It stops once the spot's post is in, with a page after it; the rest
+    // comes as the user scrolls.
     let restore = move |spot: Spot| {
         let at_start = generation.get_value();
         let wanted = usize::try_from(spot.count.min(MAX_RESTORE)).unwrap_or(0);
@@ -560,7 +576,7 @@ pub fn Gallery() -> impl IntoView {
             let mut more = true;
             let mut fixed = Vec::new();
             let mut failure = None;
-            while more && found.len() < wanted {
+            while !restored(&found, spot.post, wanted, more) {
                 let (page, size) = restore_request(done);
                 let q = spot.q.clone();
                 let result =

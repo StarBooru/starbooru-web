@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use leptos::ev::{KeyboardEvent, MouseEvent, SubmitEvent};
+use leptos::html;
 use leptos::prelude::*;
 use starbooru_core::RemotePost;
 
@@ -132,9 +133,13 @@ pub(super) fn RemoteThumb(
             }
         }
     };
+    // As the gallery's tile does: one gone before its picture came stops it.
+    let img: NodeRef<html::Img> = NodeRef::new();
+    dom::stop_when_gone(img, dom::stop_picture);
     let picture = match src_of(&post.preview_url) {
         Some(src) => view! {
             <img
+                node_ref=img
                 src=src
                 alt=alt
                 loading="lazy"

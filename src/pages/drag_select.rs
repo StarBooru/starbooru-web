@@ -1,8 +1,9 @@
 //! Picking several of the gallery's tiles at once by dragging across them,
-//! as in Google Photos. A mouse or a pen drags from the tile it pressed on
-//! as soon as it moves. A finger only drags in selection mode, once it has
-//! rested on a tile, since moving straight away scrolls the page or swipes
-//! the tile; there, its long press picks instead of opening the post's menu.
+//! as in Google Photos, in selection mode only: outside it, a press on a tile
+//! opens the post. A mouse or a pen drags from the tile it pressed on as soon
+//! as it moves. A finger drags once it has rested on a tile, since moving
+//! straight away scrolls the page or swipes the tile; its long press picks
+//! instead of opening the post's menu.
 //! The range runs in list order from the first tile to the one under the
 //! pointer, found from the layout, so tiles scrolled off the page count too.
 //! Near the top and the bottom the page scrolls by itself. Escape puts back

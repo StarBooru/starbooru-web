@@ -581,6 +581,8 @@ pub fn Player(
         });
         watches.update_value(|w| w.extend(all));
     });
+    // Off the page, the browser would go on downloading the video.
+    dom::stop_when_gone(video, |v| dom::stop_media(v));
     on_cleanup({
         let watches = SendWrapper::new(watches);
         let timers = SendWrapper::new((rest_timer, badge_timer));
@@ -628,7 +630,7 @@ pub fn Player(
         if let Some(v) = el() {
             let d = v.duration();
             duration.set(d);
-            if !loop_chosen.get_value() {
+            if loop_chosen.try_get_value() == Some(false) {
                 looping.set(loops(d));
             }
         }
@@ -638,7 +640,7 @@ pub fn Player(
         started.set(true);
         ended.set(false);
         wake();
-        if !ticking.get_value() && !power::active_untracked() {
+        if ticking.try_get_value() == Some(false) && !power::active_untracked() {
             ticking.set_value(true);
             tick(video, now, paused, scrub, ticking);
         }
@@ -839,7 +841,7 @@ pub fn Player(
                 on:canplay=move |_| waiting.set(false)
                 on:seeked=move |_| {
                     waiting.set(false);
-                    if scrub.get_untracked().is_none()
+                    if scrub.try_get_untracked() == Some(None)
                         && let Some(v) = el()
                     {
                         now.set(v.current_time());
@@ -849,8 +851,9 @@ pub fn Player(
                     waiting.set(false);
                     buffered.set(Vec::new());
                 }
+                // Also after the player has gone, as its video stops.
                 on:timeupdate=move |_| {
-                    if scrub.get_untracked().is_none()
+                    if scrub.try_get_untracked() == Some(None)
                         && let Some(v) = el()
                     {
                         now.set(v.current_time());

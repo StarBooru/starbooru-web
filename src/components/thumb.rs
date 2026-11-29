@@ -6,14 +6,11 @@
 //! In the gallery it can be swiped aside for what Settings › Gestures says
 //! (`swipe.rs`).
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use leptos::ev::{KeyboardEvent, MouseEvent, PointerEvent};
 use leptos::html;
 use leptos::prelude::*;
-use send_wrapper::SendWrapper;
 use starbooru_core::{MediaKind, Post};
 
 use super::icons::{Ico, Icon};
@@ -113,19 +110,7 @@ pub fn Thumb(
     // a fast scroll keeps the ones on the screen waiting behind hundreds of
     // others, so a tile that goes before its picture has come cancels it.
     let img: NodeRef<html::Img> = NodeRef::new();
-    let kept = Rc::new(RefCell::new(None::<web_sys::HtmlImageElement>));
-    img.on_load({
-        let kept = Rc::clone(&kept);
-        move |el| *kept.borrow_mut() = Some(el)
-    });
-    let kept = SendWrapper::new(kept);
-    on_cleanup(move || {
-        if let Some(el) = kept.borrow_mut().take()
-            && !el.complete()
-        {
-            let _ = el.remove_attribute("src");
-        }
-    });
+    dom::stop_when_gone(img, dom::stop_picture);
     // A mouse only: a tap on a phone should open the post, not play it.
     let hovered = RwSignal::new(false);
 
@@ -168,9 +153,20 @@ pub fn Thumb(
     };
     let preview = move || {
         let src = preview_src.clone().filter(|_| hovered.get())?;
+        let video: NodeRef<html::Video> = NodeRef::new();
+        dom::stop_when_gone(video, |v| dom::stop_media(v));
         Some(view! {
             <div class="preview" aria-hidden="true">
-                <video src=src muted=true prop:muted=true autoplay loop playsinline preload="auto"></video>
+                <video
+                    node_ref=video
+                    src=src
+                    muted=true
+                    prop:muted=true
+                    autoplay
+                    loop
+                    playsinline
+                    preload="auto"
+                ></video>
             </div>
         })
     };

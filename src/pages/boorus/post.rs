@@ -82,6 +82,7 @@ fn shown_of(post: &RemotePost) -> Shown {
             site_name(&post.site),
             t!("post-alt", id = post.id)
         ),
+        coming: false,
     }
 }
 

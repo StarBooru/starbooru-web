@@ -57,6 +57,12 @@ pub fn notify_undo(message: String, label: String, run: impl Fn() + 'static) {
     show(message, Some(action), UNDO_MS);
 }
 
+/// A notice with a button that leads on from it, such as to the post it
+/// speaks of. It stays as long as an undo.
+pub fn notify_action(message: String, label: String, run: impl Fn() + 'static) {
+    notify_undo(message, label, run);
+}
+
 fn show(message: String, action: Option<Action>, ms: u32) {
     let n = NOTICE.with(|notice| {
         let n = notice.with_untracked(|m| m.as_ref().map_or(0, |m| m.n.wrapping_add(1)));

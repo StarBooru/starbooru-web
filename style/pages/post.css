@@ -67,8 +67,21 @@
 .stage img { display: block; object-fit: contain; }
 /* Until the picture has loaded, its colour and then its thumbnail fill its box. */
 .stage img.loading { background: var(--thumb, none) center / 100% 100% no-repeat, var(--tint, var(--surface-2)); }
-.stage :is(img, .player).from-next { animation: from-next var(--med) var(--ease); }
-.stage :is(img, .player).from-prev { animation: from-prev var(--med) var(--ease); }
+.stage :is(img, .player, .stage-coming).from-next { animation: from-next var(--med) var(--ease); }
+.stage :is(img, .player, .stage-coming).from-prev { animation: from-prev var(--med) var(--ease); }
+/* A post stepped to before anything of it is known: its place, as big as
+   the stage, with a spinner that shows only if the wait goes on. Once it
+   has come, it fades in there. */
+.stage-coming {
+  grid-area: 1 / 1; display: grid; place-items: center; width: 100%; height: 100%;
+  border-radius: inherit; background: var(--surface-2); box-shadow: 0 0 0 1px var(--glass-line);
+}
+.stage-coming .spinner { animation: fade-in var(--med) var(--ease) 400ms both, spin 0.8s linear infinite; }
+.stage :is(img, .player).arrived { animation: fade-in var(--med) var(--ease); }
+/* Meanwhile the bar and the cards still hold the post before: they stand
+   back, and take no presses (`inert`). */
+.post-layout :is(.post-bar, .side) { transition: opacity var(--med) var(--ease); }
+.post-layout.arriving :is(.post-bar, .side) { opacity: 0.45; transition-delay: 150ms; }
 .stage img {
   transform-origin: center;
   transition: transform var(--fast) var(--ease), border-radius var(--fast) var(--ease), translate var(--med) var(--ease);

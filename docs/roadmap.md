@@ -72,7 +72,9 @@ Both modes:
 - [x] Explore has no search field of its own: the top bar's search narrows Explore while it's open
 - [x] The last posts opened (history) in Explore
 - [x] The staggered view fills left to right before top to bottom, so the next post in the viewer is the tile beside it
-- [x] Click and drag across tiles to select several
+- [x] Click and drag across tiles to select several, in selection mode
+- [x] Uploads: a file in the recycle bin brings its post back, a live duplicate says which post, each file and all of them can be stopped, several files go at once
+- [x] Nothing waits on loading: the viewer steps at once and drops what was skipped
 - [x] A saved search reopens where it was left. Today the gallery remembers only the last 30 searches, so a saved one can drop out
 - [x] Share links: a custom expiry date besides 1, 7 and 30 days
 - [x] Link previews in WhatsApp, Discord, Telegram and other apps: an admin switch, an account default and a switch on each link (server)

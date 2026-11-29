@@ -28,15 +28,15 @@ pub enum Start {
 }
 
 /// How a press with `pointer` (a pointer event's `pointerType`) and `button`
-/// can start a drag. A finger only can in selection mode, where its long press
-/// no longer opens the post's menu. A modifier key already means something to
-/// a click.
+/// can start a drag. Only in selection mode: outside it a press opens the
+/// post, and a finger's long press opens its menu. A modifier key already
+/// means something to a click.
 pub fn start(pointer: &str, button: i16, modifiers: bool, selecting: bool) -> Option<Start> {
-    if modifiers || button != 0 {
+    if modifiers || button != 0 || !selecting {
         return None;
     }
     match pointer {
-        "touch" => selecting.then_some(Start::OnHold),
+        "touch" => Some(Start::OnHold),
         // A mouse, a pen, or a browser that doesn't say.
         _ => Some(Start::OnMove),
     }
@@ -148,13 +148,16 @@ mod tests {
     }
 
     #[test]
-    fn a_mouse_or_pen_drags_at_once_and_a_finger_only_while_selecting() {
-        assert_eq!(start("mouse", 0, false, false), Some(Start::OnMove));
+    fn a_drag_picks_only_in_selection_mode() {
+        assert_eq!(start("mouse", 0, false, true), Some(Start::OnMove));
         assert_eq!(start("pen", 0, false, true), Some(Start::OnMove));
-        assert_eq!(start("", 0, false, false), Some(Start::OnMove));
+        assert_eq!(start("", 0, false, true), Some(Start::OnMove));
         assert_eq!(start("touch", 0, false, true), Some(Start::OnHold));
-        // Outside selection mode a finger scrolls, swipes and opens the menu.
-        assert_eq!(start("touch", 0, false, false), None);
+        // Outside it, a press opens the post, a finger scrolls, swipes and
+        // opens the menu.
+        for pointer in ["mouse", "pen", "", "touch"] {
+            assert_eq!(start(pointer, 0, false, false), None, "{pointer}");
+        }
         // Another button, or a key that changes what a click does.
         assert_eq!(start("mouse", 2, false, true), None);
         assert_eq!(start("mouse", 1, false, false), None);

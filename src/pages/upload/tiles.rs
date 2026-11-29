@@ -130,6 +130,35 @@ fn FailMark(message: String) -> impl IntoView {
     }
 }
 
+/// The button at the end of a file's progress that stops it.
+#[component]
+fn StopButton(name: String, key: u64) -> impl IntoView {
+    let label = t!("upload-cancel", name = name);
+    view! {
+        <button
+            type="button"
+            class="up-stop"
+            aria-label=label.clone()
+            title=label
+            on:click=move |_| activity::cancel(key)
+        >
+            <Ico icon=Icon::Stop size=18 />
+        </button>
+    }
+}
+
+/// What a finished tile says along its foot, as its progress did: where the
+/// file went, which the whole tile leads to.
+#[component]
+fn Landed(said: String, #[prop(optional)] ok: bool) -> impl IntoView {
+    view! {
+        <div class="up-progress up-landed" class:ok=ok aria-hidden="true">
+            <span class="up-state">{said}</span>
+            <Ico icon=Icon::ChevronRight size=16 />
+        </div>
+    }
+}
+
 /// The button that sends a failed or cancelled item again.
 #[component]
 fn AgainButton(name: String, key: u64) -> impl IntoView {
@@ -198,15 +227,13 @@ pub(super) fn FileTile(key: u64, preview: bool, on_open: Callback<u64>) -> impl 
                     }
                     .into_any(),
                 ),
+                // The stop sits at the end of the progress it stops.
                 Status::Waiting => Some(
                     view! {
                         <div class="up-progress">
                             <span class="up-state">{t!("upload-queued")}</span>
+                            <StopButton name=name.clone() key=key />
                         </div>
-                        <CrossButton
-                            label=t!("upload-cancel", name = name.clone())
-                            on_press=Callback::new(move |()| activity::cancel(key))
-                        />
                     }
                     .into_any(),
                 ),
@@ -219,13 +246,10 @@ pub(super) fn FileTile(key: u64, preview: bool, on_open: Callback<u64>) -> impl 
                                     progress=Signal::derive(move || progress.get().filter(|_| is_file))
                                     name=Signal::derive(move || label.clone())
                                 />
+                                <Show when=move || is_file>
+                                    <StopButton name=name.clone() key=key />
+                                </Show>
                             </div>
-                            <Show when=move || is_file>
-                                <CrossButton
-                                    label=t!("upload-cancel", name = name.clone())
-                                    on_press=Callback::new(move |()| activity::cancel(key))
-                                />
-                            </Show>
                         }
                         .into_any(),
                     )
@@ -243,6 +267,24 @@ pub(super) fn FileTile(key: u64, preview: bool, on_open: Callback<u64>) -> impl 
                     }
                     .into_any(),
                 ),
+                Status::Restored(id) => {
+                    let said = t!("upload-restored-post", id = id);
+                    Some(
+                        view! {
+                            <a
+                                class="up-open"
+                                href=route::post(id, "", None)
+                                aria-label=said.clone()
+                                title=said
+                            ></a>
+                            <span class="up-mark ok" aria-hidden="true">
+                                <Ico icon=Icon::Restore size=18 />
+                            </span>
+                            <Landed said=t!("upload-restored") ok=true />
+                        }
+                        .into_any(),
+                    )
+                }
                 Status::Duplicate(post) => {
                     let said = match post {
                         Some(id) => t!("upload-known-post", id = id),
@@ -257,7 +299,9 @@ pub(super) fn FileTile(key: u64, preview: bool, on_open: Callback<u64>) -> impl 
                                             class="up-open"
                                             href=route::post(id, "", None)
                                             aria-label=said.clone()
+                                            title=said.clone()
                                         ></a>
+                                        <Landed said=t!("upload-known-at", id = id) />
                                     }
                                 })}
                             <span class="up-mark" title=said.clone() aria-label=said.clone()>
@@ -297,7 +341,7 @@ pub(super) fn FileTile(key: u64, preview: bool, on_open: Callback<u64>) -> impl 
             class:draft=class_of(|s| *s == Status::Draft)
             class:busy=class_of(|s| matches!(s, Status::Sending | Status::Waiting))
             class:failed=class_of(|s| matches!(s, Status::Failed(_) | Status::Stopped))
-            class:done=class_of(|s| matches!(s, Status::Done(_)))
+            class:done=class_of(|s| matches!(s, Status::Done(_) | Status::Restored(_)))
             data-up-key=key
             title=name
         >

@@ -5,6 +5,7 @@
 use starbooru_core::{AiStatus, FORMATS, Transfer, normalize_tag, post_link};
 
 use super::tags::{BadTag, parse_tags};
+use crate::route;
 // Kept here too: the upload pages and the admin panel import it from here.
 pub use super::viewer::human_size;
 
@@ -247,6 +248,19 @@ pub fn duplicate_post(message: &str) -> Option<i64> {
     let (_, rest) = message.split_once('#')?;
     let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
     digits.parse().ok().filter(|id| *id > 0)
+}
+
+/// Where the notice after a run of uploads leads when some of the files were
+/// posts already, `known` (brought back from the recycle bin or not): to the
+/// post when there was one, else to the Upload page, whose tiles lead to
+/// each, unless that's the page on the screen.
+pub fn shown_after(known: &[i64], on_upload: bool) -> Option<String> {
+    match known {
+        [] => None,
+        [id] => Some(route::post(*id, "", None)),
+        _ if on_upload => None,
+        _ => Some(route::UPLOAD.to_owned()),
+    }
 }
 
 /// Whether a file of `size` bytes is over the server's limit. A limit of 0
@@ -531,6 +545,16 @@ mod tests {
         assert_eq!(duplicate_post("this file was already uploaded"), None);
         assert_eq!(duplicate_post("post #0"), None);
         assert_eq!(duplicate_post("#"), None);
+    }
+
+    #[test]
+    fn the_notice_leads_to_the_post_already_here_or_to_the_tiles() {
+        assert_eq!(shown_after(&[], false), None);
+        assert_eq!(shown_after(&[12], false).as_deref(), Some("/post/12"));
+        assert_eq!(shown_after(&[12], true).as_deref(), Some("/post/12"));
+        assert_eq!(shown_after(&[3, 4], false).as_deref(), Some("/upload"));
+        // The tiles are on the screen already.
+        assert_eq!(shown_after(&[3, 4], true), None);
     }
 
     #[test]

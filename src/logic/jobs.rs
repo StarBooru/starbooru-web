@@ -34,10 +34,12 @@ pub fn merge(old: &[ImportJob], new: Vec<ImportJob>) -> Vec<ImportJob> {
     list
 }
 
-/// How the watched jobs ended.
+/// How the watched jobs ended, or the files sent together. Only a file
+/// brings a post back from the recycle bin.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ended {
     pub done: usize,
+    pub restored: usize,
     pub duplicate: usize,
     pub failed: usize,
 }
@@ -140,6 +142,7 @@ mod tests {
             finished(&mut watched, &now),
             Some(Ended {
                 done: 1,
+                restored: 0,
                 duplicate: 1,
                 failed: 1
             })

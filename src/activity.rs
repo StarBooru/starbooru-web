@@ -14,6 +14,8 @@ use chrono::Utc;
 use futures_util::future::{AbortHandle, Abortable};
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use leptos_router::NavigateOptions;
+use leptos_router::hooks::use_navigate;
 use send_wrapper::SendWrapper;
 use starbooru_client::FileUpload;
 use starbooru_core::{
@@ -21,15 +23,18 @@ use starbooru_core::{
 };
 
 use crate::api::{self, Refused};
-use crate::components::snackbar::notify;
+use crate::components::snackbar::{notify, notify_action, notify_undo};
 use crate::dom;
 use crate::files::{self, Picked};
 use crate::logic::finding::Unlooked;
 use crate::logic::jobs::{Ended, finished, merge, poll_every};
-use crate::logic::queue::{AT_ONCE, Batch, Outcome, Queue, Source, Status};
-use crate::logic::upload::{Refusal, duplicate_post, human_size, refusal, too_big};
-use crate::pages::{bad_tag_text, gallery};
-use crate::store;
+use crate::logic::queue::{AT_ONCE, Batch, MOST_OPEN, Outcome, Queue, Source, Status};
+use crate::logic::upload::{Refusal, duplicate_post, human_size, refusal, shown_after, too_big};
+use crate::pages::{bad_tag_text, gallery, post};
+use crate::{route, store};
+
+/// Opens a page of the app, as a link would.
+type Go = Rc<dyn Fn(&str)>;
 
 /// A file on its way, and how to stop it.
 struct Flight {
@@ -70,7 +75,15 @@ thread_local! {
     /// Jobs seen going since the list was last still, for the notice when it is.
     static WATCHED: RefCell<HashSet<i64>> = RefCell::new(HashSet::new());
     /// How the files sent since the queue was last still ended.
-    static RUN: Cell<Ended> = const { Cell::new(Ended { done: 0, duplicate: 0, failed: 0 }) };
+    static RUN: Cell<Ended> = const {
+        Cell::new(Ended { done: 0, restored: 0, duplicate: 0, failed: 0 })
+    };
+    /// The posts those files already were, brought back or not, for the
+    /// notice's way to them.
+    static KNOWN: RefCell<Vec<i64>> = const { RefCell::new(Vec::new()) };
+    /// The router's way to another page, for a notice's button, which
+    /// outlives the page it was shown on.
+    static GO: RefCell<Option<Go>> = const { RefCell::new(None) };
     /// The uploads of this visit sent with the AI off, which the server
     /// finds no people in.
     static UNLOOKED: RefCell<Unlooked> = RefCell::new(Unlooked::default());
@@ -217,6 +230,34 @@ pub fn cancel(key: u64) {
     }
 }
 
+/// Stops every file on its way or waiting its turn, with Undo, which sends
+/// them again.
+pub fn cancel_all() {
+    let mut keys = Vec::new();
+    update(|q| keys = q.cancel_all());
+    if keys.is_empty() {
+        return;
+    }
+    FLIGHTS.with_borrow_mut(|f| f.retain(|key, flight| !keys.contains(key) || flight.stop()));
+    pump();
+    let count = keys.len();
+    notify_undo(
+        t!("upload-stopped-all", count = count),
+        t!("press-undo"),
+        move || retry_all(&keys),
+    );
+}
+
+/// Sends again those of `keys` still stopped or failed.
+fn retry_all(keys: &[u64]) {
+    update(|q| {
+        for key in keys {
+            q.retry(*key);
+        }
+    });
+    pump();
+}
+
 /// Stops every file on its way.
 fn stop_all() {
     FLIGHTS.with_borrow_mut(|f| f.retain(|_, flight| flight.stop()));
@@ -282,7 +323,7 @@ fn pump() {
     });
     if waiting {
         let mut next = Vec::new();
-        update(|q| next = q.next(AT_ONCE));
+        update(|q| next = q.next(AT_ONCE, MOST_OPEN));
         for (key, attempt) in next {
             spawn_local(send(key, attempt));
         }
@@ -292,16 +333,39 @@ fn pump() {
     }
 }
 
-/// Everything sent has finished: says how it went, and shows the new posts.
+/// Everything sent has finished: says how it went, and shows the new posts
+/// and those back from the recycle bin. When some were already here, the
+/// notice leads to the one post, or to the Upload page's tiles.
 fn ran() {
     let ended = RUN.replace(Ended::default());
+    let known = KNOWN.with_borrow_mut(std::mem::take);
     if ended == Ended::default() {
         return;
     }
-    notify(untrack(|| summary(ended, true)));
-    if ended.done > 0 {
+    let message = untrack(|| summary(ended, true));
+    let on_upload = web_sys::window()
+        .and_then(|w| w.location().pathname().ok())
+        .is_some_and(|path| route::is_upload(&path));
+    match shown_after(&known, on_upload) {
+        Some(to) => notify_action(message, t!("upload-show"), move || go(&to)),
+        None => notify(message),
+    }
+    if ended.done > 0 || ended.restored > 0 {
         api::forget_tags();
+    }
+    if ended.restored > 0 {
+        // Back in their old places, not at the head of the list.
+        gallery::forget_lists();
+    } else if ended.done > 0 {
         gallery::posts_arrived();
+    }
+}
+
+/// Opens `to` in the app, as a link would.
+fn go(to: &str) {
+    let go = GO.with_borrow(Clone::clone);
+    if let Some(go) = go {
+        go(to);
     }
 }
 
@@ -384,6 +448,10 @@ async fn send(key: u64, attempt: u32) {
                 speed,
             };
             update(|q| q.sent(key, attempt, progress));
+            // The server has it all and makes the post: the next file goes.
+            if done >= size {
+                pump();
+            }
         };
         let read = move |offset: u64, len: u64| {
             let file = file.clone();
@@ -420,9 +488,33 @@ async fn send(key: u64, attempt: u32) {
             UNLOOKED.with_borrow_mut(|u| u.uploaded(post.id, autotag));
             Outcome::Posted(post.id)
         }
-        Err(refused) => outcome_of(refused, limit),
+        Err(refused) => match outcome_of(refused, limit) {
+            Outcome::Duplicate(Some(id)) => bring_back(key, attempt, id).await,
+            other => other,
+        },
     };
     end(key, attempt, outcome);
+}
+
+/// A file that is post `id` already: when that post is in the recycle bin,
+/// sending the file again brings it back to the gallery.
+async fn bring_back(key: u64, attempt: u32, id: i64) -> Outcome {
+    let known = Outcome::Duplicate(Some(id));
+    let Ok(post) = api::call(move |c| async move { c.post(id).await }).await else {
+        return known;
+    };
+    // Stopped meanwhile: it stays where it is.
+    if !post.deleted || !still_sending(key, attempt) {
+        return known;
+    }
+    match api::call(move |c| async move { c.restore_post(id).await }).await {
+        Ok(back) => {
+            post::restored(&Arc::new(back));
+            Outcome::Restored(id)
+        }
+        // Someone else's, say: it can only be pointed to.
+        Err(_) => known,
+    }
 }
 
 /// What the server's refusal of a file means for it.
@@ -441,6 +533,7 @@ fn end(key: u64, attempt: u32, outcome: Outcome) {
     let tally = |mut e: Ended| {
         match &outcome {
             Outcome::Posted(_) => e.done += 1,
+            Outcome::Restored(_) => e.restored += 1,
             Outcome::Duplicate(_) => e.duplicate += 1,
             Outcome::Failed(_) => e.failed += 1,
         }
@@ -448,9 +541,14 @@ fn end(key: u64, attempt: u32, outcome: Outcome) {
     };
     let mut counted = false;
     let next = tally(RUN.get());
+    let known = match outcome {
+        Outcome::Restored(id) | Outcome::Duplicate(Some(id)) => Some(id),
+        _ => None,
+    };
     update(|q| counted = q.finish(key, attempt, outcome.clone()));
     if counted {
         RUN.set(next);
+        KNOWN.with_borrow_mut(|k| k.extend(known));
     }
     pump();
 }
@@ -570,16 +668,20 @@ async fn poll() {
 fn summary(ended: Ended, uploads: bool) -> String {
     let Ended {
         done,
+        restored,
         duplicate,
         failed,
     } = ended;
     let mut parts = Vec::new();
-    if done > 0 || duplicate.saturating_add(failed) == 0 {
+    if done > 0 || restored.saturating_add(duplicate).saturating_add(failed) == 0 {
         parts.push(if uploads {
             t!("activity-uploaded", count = done)
         } else {
             t!("activity-imported", count = done)
         });
+    }
+    if restored > 0 {
+        parts.push(t!("activity-restored", count = restored));
     }
     if duplicate > 0 {
         parts.push(t!("activity-known", count = duplicate));
@@ -596,6 +698,12 @@ fn summary(ended: Ended, uploads: bool) -> String {
 #[component]
 pub fn Activity() -> impl IntoView {
     let alive = Arc::new(AtomicBool::new(true));
+    let navigate = use_navigate();
+    GO.with_borrow_mut(|go| {
+        *go = Some(Rc::new(move |to: &str| {
+            navigate(to, NavigateOptions::default());
+        }));
+    });
     {
         let alive = Arc::clone(&alive);
         spawn_local(async move {
@@ -633,6 +741,8 @@ pub fn Activity() -> impl IntoView {
         FILES.with_borrow_mut(HashMap::clear);
         WATCHED.with_borrow_mut(HashSet::clear);
         RUN.set(Ended::default());
+        KNOWN.with_borrow_mut(Vec::clear);
+        GO.with_borrow_mut(|go| *go = None);
         STALE.set(true);
         UNLOOKED.with_borrow_mut(|u| *u = Unlooked::default());
     });
@@ -646,6 +756,7 @@ mod tests {
     fn a_finished_run_says_how_it_went() {
         let e = |done, duplicate, failed| Ended {
             done,
+            restored: 0,
             duplicate,
             failed,
         };
@@ -656,6 +767,14 @@ mod tests {
             "2 files uploaded · 1 already here · 1 failed"
         );
         assert_eq!(summary(e(0, 2, 0), true), "2 already here");
+        let back = Ended {
+            restored: 2,
+            ..e(0, 1, 0)
+        };
+        assert_eq!(
+            summary(back, true),
+            "2 back from the recycle bin · 1 already here"
+        );
     }
 
     #[test]

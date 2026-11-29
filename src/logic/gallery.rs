@@ -148,6 +148,47 @@ pub struct List {
     pub seed: Option<i64>,
 }
 
+/// What a kept list has next to one of its posts, one way.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Beside {
+    Post(Arc<Post>),
+    /// The list ends there.
+    End,
+    /// Not loaded yet, or the list hasn't the post.
+    Unknown,
+}
+
+impl Beside {
+    /// The post's id, `None` at the end, or not known.
+    pub fn id(&self) -> Option<Option<i64>> {
+        match self {
+            Beside::Post(p) => Some(Some(p.id)),
+            Beside::End => Some(None),
+            Beside::Unknown => None,
+        }
+    }
+}
+
+impl List {
+    /// The post after post `id` (`forward`) or before it. Past the last one
+    /// loaded is the end only when there's nothing more to load.
+    pub fn beside(&self, id: i64, forward: bool) -> Beside {
+        let Some(at) = self.posts.iter().position(|p| p.id == id) else {
+            return Beside::Unknown;
+        };
+        let other = if forward {
+            at.checked_add(1)
+        } else {
+            at.checked_sub(1)
+        };
+        match other.and_then(|i| self.posts.get(i)) {
+            Some(p) => Beside::Post(Arc::clone(p)),
+            None if forward && self.has_more => Beside::Unknown,
+            None => Beside::End,
+        }
+    }
+}
+
 const MAX_LISTS: usize = 4;
 /// Signed media links last at least six hours (`docs/architecture.md`).
 const MAX_LIST_HOURS: i64 = 4;
@@ -155,16 +196,54 @@ const MAX_LIST_HOURS: i64 = 4;
 #[derive(Debug, Default)]
 pub struct Lists(Vec<List>);
 
+/// Whether a list loaded at `loaded_at` is still good to show at `now`.
+fn fresh(loaded_at: DateTime<Utc>, now: DateTime<Utc>) -> bool {
+    (0..MAX_LIST_HOURS).contains(&(now - loaded_at).num_hours())
+}
+
 impl Lists {
     /// The results kept for search `q` and this account, unless they're old
     /// enough for their media links to run out.
     pub fn find(&self, q: &str, owner: &str, now: DateTime<Utc>) -> Option<List> {
         self.0
             .iter()
+            .find(|l| l.q == q && l.owner == owner && fresh(l.loaded_at, now))
+            .cloned()
+    }
+
+    /// The post next to post `id` in the results kept for search `q` and
+    /// this account, the way `forward` says, for the viewer's previous and
+    /// next. A shuffle counts only with its own `seed`, as another shuffle
+    /// has another order.
+    pub fn beside(
+        &self,
+        q: &str,
+        seed: Option<i64>,
+        owner: &str,
+        id: i64,
+        forward: bool,
+        now: DateTime<Utc>,
+    ) -> Beside {
+        self.0
+            .iter()
             .find(|l| {
-                let age = (now - l.loaded_at).num_hours();
-                l.q == q && l.owner == owner && (0..MAX_LIST_HOURS).contains(&age)
+                l.q.trim() == q.trim()
+                    && l.owner == owner
+                    && l.seed == seed
+                    && fresh(l.loaded_at, now)
             })
+            .map_or(Beside::Unknown, |l| l.beside(id, forward))
+    }
+
+    /// A copy of post `id` from this account's kept results for search `q`.
+    /// Only those: the server leaves out what the blacklist hides, unless
+    /// the search names it, so a copy from another search could show a post
+    /// this one covers.
+    pub fn copy_of(&self, q: &str, owner: &str, id: i64, now: DateTime<Utc>) -> Option<Arc<Post>> {
+        self.0
+            .iter()
+            .filter(|l| l.q.trim() == q.trim() && l.owner == owner && fresh(l.loaded_at, now))
+            .find_map(|l| l.posts.iter().find(|p| p.id == id))
             .cloned()
     }
 
@@ -173,10 +252,7 @@ impl Lists {
     pub fn first(&self, q: &str, owner: &str, now: DateTime<Utc>) -> Option<Option<Arc<Post>>> {
         self.0
             .iter()
-            .find(|l| {
-                let age = (now - l.loaded_at).num_hours();
-                l.q == q && l.owner == owner && (0..MAX_LIST_HOURS).contains(&age)
-            })
+            .find(|l| l.q == q && l.owner == owner && fresh(l.loaded_at, now))
             .filter(|l| !l.posts.is_empty() || !l.has_more)
             .map(|l| l.posts.first().cloned())
     }
@@ -244,6 +320,18 @@ pub fn restore_request(done: u32) -> (u32, u32) {
 /// The ordinary page that comes after `done` requests of `restore_request`.
 pub fn page_after_restore(done: u32) -> u32 {
     done.saturating_mul(RESTORE_PAGES).saturating_add(1)
+}
+
+/// Whether the way back to a spot has loaded enough of the list: all of it
+/// (`more` false), as many as the user had (`wanted`), or the spot's `post`
+/// with a page of others after it to fill the screen below. The rest then
+/// comes as the user scrolls, as usual.
+pub fn restored(found: &[Arc<Post>], post: Option<i64>, wanted: usize, more: bool) -> bool {
+    let page = usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
+    let past_spot = post
+        .and_then(|id| found.iter().position(|p| p.id == id))
+        .is_some_and(|at| found.len().saturating_sub(at) > page);
+    !more || found.len() >= wanted || past_spot
 }
 
 /// How long the page has to be still before a tile under the pointer lights
@@ -574,6 +662,81 @@ mod tests {
         assert_eq!(cat.posts.get(1).map(|p| (p.id, p.my_vote)), Some((2, 0)));
     }
 
+    fn listed(q: &str, ids: &[i64], has_more: bool, seed: Option<i64>, at: DateTime<Utc>) -> List {
+        List {
+            posts: ids.iter().copied().map(post).map(Arc::new).collect(),
+            has_more,
+            seed,
+            ..list(q, "a|1", at)
+        }
+    }
+
+    #[test]
+    fn the_viewer_steps_through_the_kept_results() {
+        let now = Utc::now();
+        let mut lists = Lists::default();
+        lists.keep(listed("cat", &[9, 7, 5], true, None, now));
+        let id = |b: Beside| b.id();
+        let beside = |lists: &Lists, q, seed, of, forward| {
+            id(lists.beside(q, seed, "a|1", of, forward, now))
+        };
+        assert_eq!(beside(&lists, "cat", None, 7, true), Some(Some(5)));
+        assert_eq!(beside(&lists, "cat", None, 7, false), Some(Some(9)));
+        // Nothing before the first; after the last loaded, more may come.
+        assert_eq!(beside(&lists, "cat", None, 9, false), Some(None));
+        assert_eq!(beside(&lists, "cat", None, 5, true), None);
+        assert_eq!(beside(&lists, "cat", None, 5, false), Some(Some(7)));
+        // A post the list hasn't, another search or another account.
+        assert_eq!(beside(&lists, "cat", None, 4, true), None);
+        assert_eq!(beside(&lists, "dog", None, 7, true), None);
+        assert_eq!(id(lists.beside("cat", None, "a|2", 7, true, now)), None);
+        // The viewer's address has the search trimmed.
+        assert_eq!(beside(&lists, " cat ", None, 7, true), Some(Some(5)));
+        // All of it loaded: the last one is the end.
+        lists.keep(listed("cat", &[9, 7, 5], false, None, now));
+        assert_eq!(beside(&lists, "cat", None, 5, true), Some(None));
+        // An empty list knows nothing of any post.
+        lists.keep(listed("none", &[], false, None, now));
+        assert_eq!(beside(&lists, "none", None, 1, true), None);
+    }
+
+    #[test]
+    fn a_shuffle_steps_only_in_its_own_order() {
+        let now = Utc::now();
+        let mut lists = Lists::default();
+        lists.keep(listed("order:random", &[3, 8, 1], true, Some(42), now));
+        let beside = |seed, of| {
+            lists
+                .beside("order:random", seed, "a|1", of, true, now)
+                .id()
+        };
+        assert_eq!(beside(Some(42), 3), Some(Some(8)));
+        assert_eq!(beside(Some(41), 3), None, "another shuffle");
+        assert_eq!(beside(None, 3), None);
+    }
+
+    #[test]
+    fn stale_results_lead_nowhere_and_lend_no_copies() {
+        let now = Utc::now();
+        let mut lists = Lists::default();
+        lists.keep(listed("cat", &[9, 7], false, None, now));
+        lists.keep(listed(
+            "dog",
+            &[4, 2],
+            false,
+            None,
+            now - chrono::Duration::hours(5),
+        ));
+        assert_eq!(lists.beside("dog", None, "a|1", 4, true, now).id(), None);
+        let copy = |q, owner, id| lists.copy_of(q, owner, id, now).map(|p| p.id);
+        assert_eq!(copy("cat", "a|1", 7), Some(7));
+        assert_eq!(copy("dog", "a|1", 2), None, "stale");
+        assert_eq!(copy("cat", "a|2", 7), None, "another account");
+        assert_eq!(copy("cat", "a|1", 1), None, "not in the list");
+        // Another search may show what this one's blacklist covers.
+        assert_eq!(copy("", "a|1", 7), None);
+    }
+
     #[test]
     fn a_tile_out_of_sight_is_brought_to_the_middle() {
         // The window shows 80..700 between the bars.
@@ -602,6 +765,24 @@ mod tests {
         assert_eq!(page_after_restore(0), 1);
         assert_eq!(page_after_restore(2), 7);
         assert_eq!(page_after_restore(u32::MAX), u32::MAX);
+    }
+
+    #[test]
+    fn going_back_stops_once_the_spot_is_on_the_page() {
+        let found: Vec<Arc<Post>> = (1..=180).map(post).map(Arc::new).collect();
+        // The spot's post with a page of others after it: enough.
+        assert!(restored(&found, Some(100), 1200, true));
+        assert!(restored(&found, Some(1), 1200, true));
+        // Too near the end to fill the screen below it, or not loaded yet.
+        assert!(!restored(&found, Some(150), 1200, true));
+        assert!(!restored(&found, Some(500), 1200, true));
+        // Only a scroll position to go back to: as far as the user had got.
+        assert!(!restored(&found, None, 1200, true));
+        assert!(restored(&found, None, 180, true));
+        // Nothing more to load.
+        assert!(restored(&found, Some(500), 1200, false));
+        assert!(restored(&[], None, 1200, false));
+        assert!(!restored(&[], None, 1200, true));
     }
 
     #[test]

@@ -3,17 +3,18 @@
 
 use std::sync::Arc;
 
+use futures_util::future::{AbortHandle, Abortable};
 use leptos::ev::MouseEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use starbooru_core::Post;
 
-use crate::api;
 use crate::components::snackbar::notify;
 use crate::components::thumb::Thumb;
 use crate::logic::layout::Place;
+use crate::logic::viewer::SETTLED_MS;
 use crate::pages::post_menu::PostPress;
-use crate::route;
+use crate::{api, dom, route};
 
 /// Posts the viewer suggests.
 const RELATED_SHOWN: u32 = 12;
@@ -29,15 +30,35 @@ pub fn Related(
     on_open: Callback<Arc<Post>>,
 ) -> impl IntoView {
     let found = RwSignal::new(None::<(i64, Vec<Arc<Post>>)>);
+    // Asked once the viewer has stayed on the post a moment, and dropped if
+    // it moves on first.
+    let asking = StoredValue::new(None::<AbortHandle>);
+    let drop_asking = move || {
+        if let Some(handle) = asking.try_update_value(Option::take).flatten() {
+            handle.abort();
+        }
+    };
+    on_cleanup(drop_asking);
     Effect::watch(
         move || id.get(),
         move |wanted, _, _| {
+            drop_asking();
             let Some(of) = *wanted else {
                 return;
             };
+            let (handle, registration) = AbortHandle::new_pair();
+            asking.set_value(Some(handle));
+            let work = Abortable::new(
+                async move {
+                    dom::sleep(SETTLED_MS).await;
+                    api::call(move |c| async move { c.related(of, RELATED_SHOWN).await }).await
+                },
+                registration,
+            );
             spawn_local(async move {
-                let result =
-                    api::call(move |c| async move { c.related(of, RELATED_SHOWN).await }).await;
+                let Ok(result) = work.await else {
+                    return;
+                };
                 // The viewer may have moved on while it came.
                 if id.try_get_untracked().flatten() != Some(of) {
                     return;

@@ -7,6 +7,8 @@
 //! can go again. An address goes to the server's import queue instead, and
 //! leaves the list once the server has it.
 
+use std::collections::HashSet;
+
 use starbooru_core::{ImportJob, ImportRequest, Rating, Transfer};
 
 use super::filter::holds_all;
@@ -20,9 +22,14 @@ pub fn job_matches(job: &ImportJob, words: &[String]) -> bool {
     holds_all(words, &places)
 }
 
-/// How many files are sent at once. A big one goes in chunks, several at a
-/// time already.
-pub const AT_ONCE: usize = 2;
+/// How many files have their bytes on the way at once. A big one goes in
+/// chunks, several at a time already.
+pub const AT_ONCE: usize = 3;
+/// How many files are on their way in all, counting those whose bytes have
+/// all arrived and that the server is still turning into posts. The server
+/// keeps 8 unfinished uploads an account, and over plain HTTP each one
+/// waiting holds one of the browser's 6 connections to it.
+pub const MOST_OPEN: usize = 5;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Source {
@@ -67,6 +74,8 @@ pub enum Status {
     Waiting,
     Sending,
     Done(i64),
+    /// Already a post in the recycle bin, which it brought back.
+    Restored(i64),
     /// Already a post: that one, when the server said which.
     Duplicate(Option<i64>),
     Failed(String),
@@ -112,6 +121,24 @@ impl Item {
         matches!(self.status, Status::Waiting | Status::Sending)
     }
 
+    /// A file on its way whose bytes haven't all reached the server yet.
+    /// One sent in a single request counts until it's answered.
+    fn transferring(&self) -> bool {
+        self.status == Status::Sending
+            && matches!(self.source, Source::File { .. })
+            && !self.arrived()
+    }
+
+    /// Every byte of a file on its way is on the server, which is now making
+    /// the post.
+    pub fn arrived(&self) -> bool {
+        self.status == Status::Sending
+            && self
+                .progress
+                .zip(self.size())
+                .is_some_and(|(p, size)| p.done >= size)
+    }
+
     /// Anything but what is on its way can be taken off the list.
     pub fn removable(&self) -> bool {
         self.status != Status::Sending
@@ -126,6 +153,7 @@ impl Item {
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {
     Posted(i64),
+    Restored(i64),
     Duplicate(Option<i64>),
     Failed(String),
 }
@@ -160,12 +188,16 @@ impl Queue {
         &self.items
     }
 
+    /// Items stay in the order they were added, so their keys rise and are
+    /// found by halves: every tile looks its own up on every change.
     pub fn get(&self, key: u64) -> Option<&Item> {
-        self.items.iter().find(|i| i.key == key)
+        let at = self.items.binary_search_by_key(&key, |i| i.key).ok()?;
+        self.items.get(at)
     }
 
     fn get_mut(&mut self, key: u64) -> Option<&mut Item> {
-        self.items.iter_mut().find(|i| i.key == key)
+        let at = self.items.binary_search_by_key(&key, |i| i.key).ok()?;
+        self.items.get_mut(at)
     }
 
     /// Whether something added now begins a new batch: nothing waits to be
@@ -243,6 +275,7 @@ impl Queue {
 
     /// The drafts among `keys`.
     pub fn drafts_in(&self, keys: &[u64]) -> usize {
+        let keys: HashSet<u64> = keys.iter().copied().collect();
         self.items
             .iter()
             .filter(|i| i.status == Status::Draft && keys.contains(&i.key))
@@ -293,15 +326,21 @@ impl Queue {
         imports
     }
 
-    /// Files to send now, so that no more than `limit` are on their way, as
-    /// their keys and which attempt each is.
-    pub fn next(&mut self, limit: usize) -> Vec<(u64, u32)> {
-        let sending = self
-            .items
-            .iter()
-            .filter(|i| i.status == Status::Sending && matches!(i.source, Source::File { .. }))
-            .count();
-        let mut room = limit.saturating_sub(sending);
+    /// Files to send now, as their keys and which attempt each is: no more
+    /// than `at_once` with bytes still to send, and `most` on their way in
+    /// all. A file the server has whole while it makes the post leaves its
+    /// place to the next one.
+    pub fn next(&mut self, at_once: usize, most: usize) -> Vec<(u64, u32)> {
+        let files = || {
+            self.items
+                .iter()
+                .filter(|i| matches!(i.source, Source::File { .. }))
+        };
+        let sending = files().filter(|i| i.status == Status::Sending).count();
+        let transferring = files().filter(|i| i.transferring()).count();
+        let mut room = at_once
+            .saturating_sub(transferring)
+            .min(most.saturating_sub(sending));
         let mut out = Vec::new();
         for item in &mut self.items {
             if room == 0 {
@@ -339,12 +378,16 @@ impl Queue {
         }
         item.status = match outcome {
             Outcome::Posted(id) => Status::Done(id),
+            Outcome::Restored(id) => Status::Restored(id),
             Outcome::Duplicate(id) => Status::Duplicate(id),
             Outcome::Failed(message) => Status::Failed(message),
         };
         let whole = item.size();
         if let (Some(progress), Some(size)) = (&mut item.progress, whole)
-            && matches!(item.status, Status::Done(_) | Status::Duplicate(_))
+            && matches!(
+                item.status,
+                Status::Done(_) | Status::Restored(_) | Status::Duplicate(_)
+            )
         {
             progress.done = size;
         }
@@ -361,6 +404,20 @@ impl Queue {
             }
             _ => false,
         }
+    }
+
+    /// Stops every file on its way or waiting its turn, and gives their keys.
+    pub fn cancel_all(&mut self) -> Vec<u64> {
+        let keys: Vec<u64> = self
+            .items
+            .iter()
+            .filter(|i| i.pending() && matches!(i.source, Source::File { .. }))
+            .map(|i| i.key)
+            .collect();
+        for &key in &keys {
+            self.cancel(key);
+        }
+        keys
     }
 
     /// Sends a failed or cancelled item again, with what it was sent with. A
@@ -425,7 +482,7 @@ impl Queue {
         for item in &files {
             let size = item.size().unwrap_or(0);
             match item.status {
-                Status::Done(_) | Status::Duplicate(_) => {
+                Status::Done(_) | Status::Restored(_) | Status::Duplicate(_) => {
                     finished += 1;
                     total = total.saturating_add(size);
                     done = done.saturating_add(size);
@@ -497,7 +554,7 @@ mod tests {
         assert_eq!(plan.rating, Rating::Sensitive);
         assert_eq!(plan.source.as_deref(), Some("https://src.example/1"));
         assert_eq!(plan.autotag, Some(false));
-        assert_eq!(q.next(AT_ONCE), [(a, 1)]);
+        assert_eq!(q.next(AT_ONCE, MOST_OPEN), [(a, 1)]);
         assert_eq!(status(&q, a), Status::Sending);
         assert_eq!(q.pending(), 1);
         assert!(q.finish(a, 1, Outcome::Posted(70)));
@@ -531,7 +588,7 @@ mod tests {
         assert_eq!(q.drafts_in(&[beach, link]), 2);
         // One on its way stays, cleared or not.
         start_all(&mut q, &batch(""));
-        q.next(1);
+        q.next(1, MOST_OPEN);
         assert_eq!(status(&q, beach), Status::Sending);
         q.clear_only(&[beach, cat]);
         assert!(q.get(beach).is_some());
@@ -555,16 +612,102 @@ mod tests {
             .map(|n| q.add(file(&format!("{n}.png"), 10), String::new()))
             .collect();
         start_all(&mut q, &batch(""));
-        let first = q.next(AT_ONCE);
-        assert_eq!(first.len(), AT_ONCE);
+        let first = q.next(2, MOST_OPEN);
+        assert_eq!(first.len(), 2);
         // Nothing more while both are on their way.
-        assert!(q.next(AT_ONCE).is_empty());
+        assert!(q.next(2, MOST_OPEN).is_empty());
         let (key, attempt) = first[0];
         q.finish(key, attempt, Outcome::Duplicate(Some(3)));
-        let then = q.next(AT_ONCE);
+        let then = q.next(2, MOST_OPEN);
         assert_eq!(then.len(), 1);
         assert_eq!(then[0].0, keys[2]);
         assert_eq!(status(&q, key), Status::Duplicate(Some(3)));
+        const { assert!(AT_ONCE <= MOST_OPEN && MOST_OPEN < 8) };
+    }
+
+    #[test]
+    fn a_file_the_server_has_whole_leaves_its_place_while_the_post_is_made() {
+        let mut q = Queue::default();
+        let keys: Vec<u64> = (0..6)
+            .map(|n| q.add(file(&format!("{n}.mp4"), 100), String::new()))
+            .collect();
+        start_all(&mut q, &batch(""));
+        let first = q.next(2, 3);
+        assert_eq!(first.iter().map(|f| f.0).collect::<Vec<_>>(), keys[..2]);
+        let at = |done| Transfer {
+            done,
+            total: Some(100),
+            speed: 1,
+        };
+        // Halfway: still taking its place.
+        q.sent(keys[0], 1, at(50));
+        assert!(q.next(2, 3).is_empty());
+        // All there: the next file goes while the server works.
+        q.sent(keys[0], 1, at(100));
+        assert!(q.get(keys[0]).is_some_and(Item::arrived));
+        assert_eq!(q.next(2, 3), [(keys[2], 1)]);
+        // Three on their way in all is the most, however many have arrived.
+        q.sent(keys[1], 1, at(100));
+        assert!(q.next(2, 3).is_empty());
+        q.finish(keys[0], 1, Outcome::Posted(1));
+        assert_eq!(q.next(2, 3), [(keys[3], 1)]);
+        assert_eq!(q.pending(), 5);
+    }
+
+    #[test]
+    fn stopping_all_stops_only_the_files_still_to_finish() {
+        let mut q = Queue::default();
+        let keys: Vec<u64> = (0..4)
+            .map(|n| q.add(file(&format!("{n}.png"), 10), String::new()))
+            .collect();
+        let link = q.add(Source::Url("https://a.example/1.png".into()), String::new());
+        start_all(&mut q, &batch(""));
+        q.next(1, MOST_OPEN);
+        q.finish(keys[0], 1, Outcome::Posted(9));
+        q.next(1, MOST_OPEN);
+        assert_eq!(q.cancel_all(), keys[1..]);
+        assert_eq!(status(&q, keys[0]), Status::Done(9));
+        assert!(keys[1..].iter().all(|k| status(&q, *k) == Status::Stopped));
+        // An address is the server's to import by now.
+        assert_eq!(status(&q, link), Status::Sending);
+        assert!(q.next(AT_ONCE, MOST_OPEN).is_empty());
+        // Each goes again from where it was.
+        for key in &keys[1..] {
+            assert!(matches!(q.retry(*key), Some(None)));
+        }
+        assert_eq!(q.next(AT_ONCE, MOST_OPEN).len(), 3);
+    }
+
+    #[test]
+    fn a_file_in_the_recycle_bin_comes_back_and_counts_as_done() {
+        let mut q = Queue::default();
+        let a = q.add(file("a.png", 40), String::new());
+        let b = q.add(file("b.png", 60), String::new());
+        start_all(&mut q, &batch(""));
+        q.next(2, MOST_OPEN);
+        assert!(q.finish(a, 1, Outcome::Restored(5)));
+        assert_eq!(status(&q, a), Status::Restored(5));
+        let all = q.overall().unwrap();
+        assert_eq!((all.finished, all.transfer.done), (1, 40));
+        assert!(q.get(a).is_some_and(Item::removable));
+        assert!(q.retry(a).is_none());
+        q.finish(b, 1, Outcome::Posted(6));
+        assert_eq!(q.overall(), None);
+    }
+
+    #[test]
+    fn items_are_found_by_key_after_some_have_gone() {
+        let mut q = Queue::default();
+        let keys: Vec<u64> = (0..50)
+            .map(|n| q.add(file(&format!("{n}.png"), 10), String::new()))
+            .collect();
+        for key in keys.iter().step_by(3) {
+            q.remove(*key);
+        }
+        for key in &keys {
+            assert_eq!(q.get(*key).is_some(), key % 3 != 0, "{key}");
+        }
+        assert!(q.get(999).is_none());
     }
 
     #[test]
@@ -572,14 +715,14 @@ mod tests {
         let mut q = Queue::default();
         let a = q.add(file("a.png", 10), String::new());
         start_all(&mut q, &batch(""));
-        let [(_, first)] = q.next(1)[..] else {
+        let [(_, first)] = q.next(1, MOST_OPEN)[..] else {
             panic!()
         };
         q.finish(a, first, Outcome::Failed("network".into()));
         assert_eq!(status(&q, a), Status::Failed("network".into()));
         assert!(matches!(q.retry(a), Some(None)));
         assert_eq!(status(&q, a), Status::Waiting);
-        let [(_, second)] = q.next(1)[..] else {
+        let [(_, second)] = q.next(1, MOST_OPEN)[..] else {
             panic!()
         };
         assert_eq!(second, first + 1);
@@ -589,7 +732,7 @@ mod tests {
         assert_eq!(status(&q, a), Status::Stopped);
         assert!(!q.finish(a, second, Outcome::Posted(1)));
         assert!(matches!(q.retry(a), Some(None)));
-        let [(_, third)] = q.next(1)[..] else {
+        let [(_, third)] = q.next(1, MOST_OPEN)[..] else {
             panic!()
         };
         assert!(!q.finish(a, second, Outcome::Posted(1)));
@@ -610,7 +753,7 @@ mod tests {
         let b = q.add(file("b.png", 10), String::new());
         let c = q.add(file("c.png", 10), String::new());
         start_all(&mut q, &batch(""));
-        q.next(1);
+        q.next(1, MOST_OPEN);
         assert!(!q.remove(a));
         assert!(q.remove(b));
         q.clear();
@@ -629,9 +772,9 @@ mod tests {
         let b = q.add(file("b.png", 10), String::new());
         let c = q.add(file("c.png", 10), String::new());
         start_all(&mut q, &batch(""));
-        q.next(1);
+        q.next(1, MOST_OPEN);
         q.finish(a, 1, Outcome::Posted(1));
-        q.next(1);
+        q.next(1, MOST_OPEN);
         assert_eq!(status(&q, b), Status::Sending);
         assert!(q.starts_batch());
         let d = q.add(file("d.png", 10), String::new());
@@ -686,7 +829,7 @@ mod tests {
         assert_eq!(request.source, None);
         assert_eq!(request.autotag, Some(false));
         // It isn't sent as a file.
-        assert!(q.next(AT_ONCE).is_empty());
+        assert!(q.next(AT_ONCE, MOST_OPEN).is_empty());
         assert_eq!(q.pending(), 1);
         q.import_failed(&[u], "turned off");
         assert_eq!(status(&q, u), Status::Failed("turned off".into()));
@@ -701,7 +844,7 @@ mod tests {
         let mut q = Queue::default();
         let a = q.add(file("a.mp4", 100), String::new());
         start_all(&mut q, &batch(""));
-        q.next(1);
+        q.next(1, MOST_OPEN);
         let at = |done| Transfer {
             done,
             total: Some(100),
@@ -721,7 +864,7 @@ mod tests {
         let d = q.add(file("d.png", 50), String::new());
         assert_eq!(q.overall(), None);
         start_all(&mut q, &batch(""));
-        q.next(2);
+        q.next(2, MOST_OPEN);
         q.finish(a, 1, Outcome::Posted(1));
         q.sent(
             b,
@@ -745,7 +888,7 @@ mod tests {
         q.finish(b, 1, Outcome::Failed("x".into()));
         let all = q.overall().unwrap();
         assert_eq!((all.finished, all.transfer.total), (2, Some(700)));
-        q.next(2);
+        q.next(2, MOST_OPEN);
         q.finish(c, 1, Outcome::Posted(3));
         assert_eq!(q.overall(), None);
     }
@@ -755,7 +898,7 @@ mod tests {
         let mut q = Queue::default();
         let a = q.add(file("a.mp4", 100), String::new());
         start_all(&mut q, &batch(""));
-        q.next(1);
+        q.next(1, MOST_OPEN);
         q.sent(
             a,
             1,

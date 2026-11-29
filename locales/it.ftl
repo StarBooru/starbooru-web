@@ -1216,6 +1216,16 @@ upload-stopped = Annullato
 upload-failed = Non riuscito
 upload-known = Già presente
 upload-known-post = Già presente come post #{ $id }
+upload-known-at = #{ $id }, già presente
+upload-restored = Tornato dal cestino
+upload-restored-post = Il post #{ $id } è tornato dal cestino
+upload-show = Mostra
+upload-stop-all = Interrompi tutti
+upload-stopped-all =
+    { $count ->
+        [one] 1 caricamento interrotto
+       *[other] { $count } caricamenti interrotti
+    }
 upload-open-post = Apri il post #{ $id }
 upload-too-big = Più grande di quanto accetta questo server (al massimo { $max }).
 upload-unsupported = Questo server accetta solo un'immagine o un video in un formato che conosce.
@@ -1248,6 +1258,11 @@ activity-imported =
     { $count ->
         [one] 1 post importato
        *[other] { $count } post importati
+    }
+activity-restored =
+    { $count ->
+        [one] 1 tornato dal cestino
+       *[other] { $count } tornati dal cestino
     }
 activity-known =
     { $count ->

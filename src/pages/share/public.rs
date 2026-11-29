@@ -233,6 +233,7 @@ fn SharedOne(item: Item, label: Signal<String>, on_retry: Callback<Callback<()>>
             alt: label.clone(),
             poster: item.sample.clone().or_else(|| item.thumb.clone()),
             label,
+            coming: false,
         })
     });
     view! {
