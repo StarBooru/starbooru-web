@@ -956,6 +956,23 @@ save = Salva
 ai-suggest = Suggerisci tag
 ai-suggesting = Chiedo all'IA…
 ai-add-all = Aggiungi tutti
+ai-analysis = Analisi dell'IA
+ai-analysis-next = L'IA la guarda subito dopo
+ai-analysis-waiting =
+    { $count ->
+        [one] L'IA la guarda dopo un'altra immagine
+       *[other] L'IA la guarda dopo altre { $count } immagini
+    }
+ai-analysis-running = L'IA sta aggiungendo i tag · { $percent }%
+ai-analysis-started = L'IA sta aggiungendo i tag
+ai-analysis-finishing = L'IA ha quasi finito
+ai-analysis-done = Tag aggiunti dall'IA
+ai-analysis-short-next = Prossima
+ai-analysis-short-waiting = In coda · { $count }
+ai-analysis-short-running = { $percent }%
+ai-analysis-short-finishing = Quasi fatto
+ai-analysis-short-done = Fatto
+ai-suggest-running = { $percent }%
 ai-suggest-short = Suggerisci
 ai-suggested = Suggeriti
 ai-dismiss = Chiudi
@@ -1072,9 +1089,9 @@ people-found-again-badge = Aggiornata
 people-looking = Cerco le persone nell'immagine…
 post-details = Dettagli
 rating = Classificazione
-rating-ai = AI
-rating-ai-choice = Decide l'AI
-rating-ai-hint = L'AI classifica ogni post quando lo tagga
+rating-ai = IA
+rating-ai-choice = Decide l'IA
+rating-ai-hint = L'IA classifica ogni post quando lo tagga
 rating-safe = sicuro
 rating-sensitive = delicato
 rating-questionable = discutibile
@@ -1180,8 +1197,8 @@ tag-copy-failed = Non è stato possibile copiare il nome del tag
 upload-files = Scegli i file
 upload-folder = Scegli una cartella
 upload-folder-tags = Tagga i file con il nome della loro cartella
-upload-autotag = Fai aggiungere i tag all'AI
-upload-autotag-people = Fai aggiungere all'AI i tag e le persone
+upload-autotag = Fai aggiungere i tag all'IA
+upload-autotag-people = Fai aggiungere all'IA i tag e le persone
 upload-link = Aggiungi un link
 upload-clear = Svuota l'elenco
 upload-filter = Filtra i caricamenti

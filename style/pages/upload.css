@@ -257,3 +257,11 @@
   .sheet-scrim.closing .item-sheet, .sheet-scrim.closing .upload-sheet { animation-name: fade-out; }
   .up-tile.draft:hover .thumb-media { transform: none; }
 }
+
+/* After the upload, the AI's progress takes its place on the tile. */
+.up-tile .ai-line {
+  position: absolute; left: 8px; right: 8px; bottom: 8px; min-height: 28px; padding: 2px 10px 2px 2px;
+  border-radius: 999px; background: var(--scrim); color: var(--on-scrim); font-size: 12px; pointer-events: none;
+  animation: fade-in var(--med) var(--ease);
+}
+.up-tile .ai-line[data-stage="done"] { animation: ai-leave 2.5s var(--ease) both; }

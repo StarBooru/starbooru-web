@@ -5,6 +5,7 @@ use leptos::prelude::*;
 use starbooru_core::JobState;
 
 use crate::activity;
+use crate::components::analysis::AnalysisLine;
 use crate::components::icons::{Ico, Icon};
 use crate::components::snackbar::notify;
 use crate::components::transfer::TransferBar;
@@ -264,6 +265,8 @@ pub(super) fn FileTile(key: u64, preview: bool, on_open: Callback<u64>) -> impl 
                         <span class="up-mark ok" title=t!("upload-uploaded")>
                             <Ico icon=Icon::Check size=18 />
                         </span>
+                        // Where its upload's progress was, the AI's.
+                        <AnalysisLine post_id=Signal::derive(move || Some(id)) short=true />
                     }
                     .into_any(),
                 ),

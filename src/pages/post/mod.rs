@@ -932,6 +932,32 @@ pub fn PostView() -> impl IntoView {
             people_editing.set(true);
         }
     });
+    // The AI finished with the post on the page: its tags and rating as they
+    // are now. An editor open on it keeps what is being changed.
+    let analysed = StoredValue::new(None::<chrono::DateTime<chrono::Utc>>);
+    Effect::new(move |_| {
+        let done = crate::analysis::finished();
+        let Some(current) = id.get_untracked() else {
+            return;
+        };
+        let Some(latest) = done
+            .iter()
+            .filter(|d| d.post_id == current)
+            .max_by_key(|d| d.at)
+        else {
+            return;
+        };
+        if analysed.get_value().is_some_and(|at| at >= latest.at) {
+            return;
+        }
+        analysed.set_value(Some(latest.at));
+        if let Some(p) = &latest.post
+            && here()
+            && !editing.get_untracked()
+        {
+            post.set(Some(Arc::clone(p)));
+        }
+    });
     // The post as an editor saved it. Whether the page is still on it.
     let take = move |p: Post| {
         let p = Arc::new(p);

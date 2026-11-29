@@ -1,5 +1,6 @@
 //! Pieces more than one page uses.
 
+pub mod analysis;
 pub mod avatar;
 pub mod back;
 pub mod banner;

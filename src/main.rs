@@ -3,6 +3,7 @@
 #[macro_use]
 mod i18n;
 mod activity;
+mod analysis;
 mod api;
 mod app;
 mod blacklist;

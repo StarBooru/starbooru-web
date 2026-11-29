@@ -11,6 +11,7 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use chrono::{DateTime, Utc};
 use leptos::ev::{KeyboardEvent, MouseEvent, SubmitEvent};
 use leptos::html;
 use leptos::prelude::*;
@@ -24,13 +25,16 @@ use wasm_bindgen::JsCast;
 use web_sys::{Element, HtmlElement};
 
 use super::side::group_label;
+use crate::analysis;
 use crate::api;
+use crate::components::analysis::suggest_said;
 use crate::components::banner::ErrorBanner;
 use crate::components::icons::{Ico, Icon};
 use crate::components::rating::RatingPicker;
 use crate::components::snackbar::notify_undo;
 use crate::components::tag_box::TagBox;
 use crate::dom;
+use crate::logic::analysis::{Stage, running};
 use crate::logic::search::category_class;
 use crate::logic::tags::{
     Edit, base_of, edit_of, has_base, new_words, parse_tags, rebase, replace_tag, shown_fixes,
@@ -409,15 +413,29 @@ pub fn EditCard(
     let suggestions = RwSignal::new(None::<TagSuggestions>);
     let suggesting = RwSignal::new(false);
     let suggest_error = RwSignal::new(None::<String>);
+    // When it was asked, and the clock kept going meanwhile, for the
+    // button's percentage.
+    let asked = RwSignal::new(None::<DateTime<Utc>>);
+    let timer = StoredValue::new_local(None::<analysis::Timer>);
+    let suggest_stage = move || {
+        let at = asked.get()?;
+        let expected = analysis::suggest_ms()?;
+        let elapsed = u64::try_from((analysis::now() - at).num_milliseconds()).unwrap_or(0);
+        Some(running(elapsed, Some(expected)))
+    };
     let ask = move |_: ()| {
         if suggesting.get_untracked() {
             return;
         }
         suggesting.set(true);
+        asked.set(Some(Utc::now()));
+        timer.set_value(Some(analysis::timing()));
         suggest_error.set(None);
         spawn_local(async move {
             let result = api::call(move |c| async move { c.suggest_tags(id).await }).await;
             suggesting.try_set(false);
+            asked.try_set(None);
+            timer.try_set_value(None);
             match result {
                 Ok(found) => {
                     known.try_update(|k| {
@@ -489,16 +507,31 @@ pub fn EditCard(
                 <div class="adder-head">
                     <CategoryPick pick=pick />
                     <Show when=can_suggest>
+                        // While it works, the button fills as the time a
+                        // suggestion takes here goes by.
                         <button
                             type="button"
                             class="btn tonal small suggest-btn"
                             class:busy=move || suggesting.get()
+                            class:timed=move || {
+                                matches!(suggest_stage(), Some(Stage::Running { .. }))
+                            }
+                            style=move || match suggest_stage() {
+                                Some(Stage::Running { percent }) => format!("--p: {percent}%"),
+                                _ => String::new(),
+                            }
                             title=move || t!("ai-suggest")
                             disabled=move || suggesting.get()
                             on:click=move |_| ask(())
                         >
                             <Ico icon=Icon::Sparkle size=18 />
-                            <span>{move || t!("ai-suggest-short")}</span>
+                            <span>
+                                {move || match (suggesting.get(), suggest_stage()) {
+                                    (true, Some(stage)) => suggest_said(stage),
+                                    (true, None) => t!("ai-suggesting"),
+                                    _ => t!("ai-suggest-short"),
+                                }}
+                            </span>
                         </button>
                     </Show>
                 </div>

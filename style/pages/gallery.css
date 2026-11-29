@@ -281,3 +281,12 @@ html.sb-drag-select { user-select: none; -webkit-user-select: none; }
   .thumb.selectable .thumb-media { transition: none; }
   .thumb.selectable.on .check-mark { animation: none; }
 }
+
+/* The AI at work on the tile's post: its ring in the corner, gone once done. */
+.ai-badge {
+  position: absolute; top: 8px; right: 8px; display: grid; place-items: center; width: 34px; height: 34px;
+  border-radius: 999px; background: var(--scrim); color: var(--on-scrim); box-shadow: var(--shadow-1);
+  animation: pop-in var(--med) var(--ease-spring) both;
+}
+.ai-badge:has([data-stage="done"]) { animation: ai-leave 2.5s var(--ease) both; }
+.thumb[data-swiping] .ai-badge { opacity: 0; }

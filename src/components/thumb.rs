@@ -13,6 +13,7 @@ use leptos::html;
 use leptos::prelude::*;
 use starbooru_core::{MediaKind, Post};
 
+use super::analysis::AnalysisBadge;
 use super::icons::{Ico, Icon};
 use crate::logic::gallery::{PAGE_SIZE, tint};
 use crate::logic::layout::Place;
@@ -262,6 +263,7 @@ pub fn Thumb(
             </div>
             {badge}
             {check}
+            <AnalysisBadge post_id=id />
         </a>
     }
 }

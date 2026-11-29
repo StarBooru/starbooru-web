@@ -546,6 +546,10 @@ fn end(key: u64, attempt: u32, outcome: Outcome) {
         _ => None,
     };
     update(|q| counted = q.finish(key, attempt, outcome.clone()));
+    if matches!(outcome, Outcome::Posted(_)) {
+        // The AI starts on it now.
+        crate::analysis::refresh();
+    }
     if counted {
         RUN.set(next);
         KNOWN.with_borrow_mut(|k| k.extend(known));
@@ -655,6 +659,7 @@ async fn poll() {
         if ended.done > 0 {
             api::forget_tags();
             gallery::posts_arrived();
+            crate::analysis::refresh();
         }
     }
     JOBS.with(|j| {
@@ -719,6 +724,7 @@ pub fn Activity() -> impl IntoView {
             }
         });
     }
+    crate::analysis::follow(Arc::clone(&alive));
     let watch = web_sys::window().map(|window| {
         dom::listen(&window, "beforeunload", false, |e| {
             if sending_files() {
@@ -745,6 +751,7 @@ pub fn Activity() -> impl IntoView {
         GO.with_borrow_mut(|go| *go = None);
         STALE.set(true);
         UNLOOKED.with_borrow_mut(|u| *u = Unlooked::default());
+        crate::analysis::reset();
     });
 }
 

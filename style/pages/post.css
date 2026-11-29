@@ -701,3 +701,25 @@ html:has(.stage) { overscroll-behavior-x: none; }
 
 /* Who uploaded the post, among its details. */
 .post-uploader .author { font-weight: 600; }
+
+/* Over the tags while the AI adds them, and for a moment after. */
+.card .ai-line {
+  width: fit-content; max-width: 100%; margin: 0 0 12px; padding: 4px 14px 4px 4px; border-radius: 999px;
+  background: oklch(from var(--tertiary) l c h / 0.14); color: var(--on-surface);
+  animation: fade-up var(--med) var(--ease);
+}
+.card .ai-line[data-stage="done"] { animation: ai-leave 2.5s var(--ease) both; }
+/* Tags that just came in, from the AI or an edit, glow for a moment. */
+.chip.arrived { animation: tag-arrive 1.6s var(--ease-spring) both; }
+@keyframes tag-arrive {
+  from { opacity: 0; transform: scale(0.85); box-shadow: 0 0 0 0 transparent; }
+  20% { opacity: 1; transform: none; box-shadow: 0 0 0 3px oklch(from var(--tertiary) l c h / 0.55); }
+  to { box-shadow: 0 0 0 0 transparent; }
+}
+/* A suggestion on its way fills the button as the usual time goes by. */
+.suggest-btn.timed { background: linear-gradient(to right, oklch(from var(--tertiary) l c h / 0.45) var(--p), transparent var(--p)), var(--primary-container); font-variant-numeric: tabular-nums; }
+.suggest-btn.timed .icon { animation: pulse 1.6s var(--ease) infinite; }
+/* Busy, it stays bright: the fill is what it says. */
+.suggest-btn.busy:disabled { opacity: 1; cursor: progress; }
+.app:is([data-effects="lite"], [data-saver="on"]) .chip.arrived { animation: none; }
+@media (prefers-reduced-motion: reduce) { .chip.arrived { animation: none; } }

@@ -2,6 +2,7 @@
 
 pub mod address;
 pub mod admin;
+pub mod analysis;
 pub mod blacklist;
 pub mod boorus;
 pub mod bulk;

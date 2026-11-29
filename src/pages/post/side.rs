@@ -9,6 +9,7 @@ use leptos::prelude::*;
 use starbooru_core::{MediaKind, Post, PostTag};
 
 use super::tag_votes::{TagVoteChip, Votes};
+use crate::components::analysis::AnalysisLine;
 use crate::components::avatar::{Size, UserLink};
 use crate::components::icons::{Ico, Icon};
 use crate::logic::gallery::tint;
@@ -53,7 +54,8 @@ pub(super) fn group_label(group: &Group) -> String {
 
 /// A tag that searches for itself. Its menu (`components/tag_menu.rs`) has
 /// the way to its page.
-pub(super) fn chip(name: String, class: &'static str) -> impl IntoView {
+pub(super) fn chip(name: String, class: impl Into<String>) -> impl IntoView {
+    let class: String = class.into();
     let href = route::gallery(&name);
     let key = name.clone();
     view! {
@@ -86,7 +88,10 @@ pub fn TagsCard(
         on_voted,
     });
     let public = Memo::new(|_| crate::instance::public());
-    let one = move |name: String, class: &'static str| match votes.filter(|_| public.get()) {
+    // The tags shown last, so those that come in later, from the AI or an
+    // edit, stand out for a moment.
+    let seen = StoredValue::new(None::<(i64, Vec<String>)>);
+    let one = move |name: String, class: String| match votes.filter(|_| public.get()) {
         Some(votes) => {
             let tag = name.clone();
             view! { <TagVoteChip tag=tag votes=votes>{chip(name, class)}</TagVoteChip> }.into_any()
@@ -94,13 +99,34 @@ pub fn TagsCard(
         None => chip(name, class).into_any(),
     };
     let tags = move || {
-        let (_, names, details): (i64, Vec<String>, Vec<PostTag>) = shape.get()?;
+        let (id, names, details): (i64, Vec<String>, Vec<PostTag>) = shape.get()?;
+        let before = seen
+            .get_value()
+            .filter(|(was, _)| *was == id)
+            .map(|(_, n)| n);
+        seen.set_value(Some((id, names.clone())));
+        let class_of = move |name: &str, class: &'static str| -> String {
+            let new = before
+                .as_ref()
+                .is_some_and(|b| !b.iter().any(|n| n == name));
+            if new {
+                format!("{class} arrived")
+            } else {
+                class.to_owned()
+            }
+        };
         if names.is_empty() {
             return Some(view! { <p class="muted">{move || t!("post-no-tags")}</p> }.into_any());
         }
         // A post from a list has its names only.
         if details.is_empty() {
-            let chips = names.into_iter().map(|t| one(t, "chip")).collect_view();
+            let chips = names
+                .into_iter()
+                .map(|t| {
+                    let class = class_of(&t, "chip");
+                    one(t, class)
+                })
+                .collect_view();
             return Some(view! { <div class="chips" data-press="tag">{chips}</div> }.into_any());
         }
         let groups = group_tags(&details);
@@ -111,7 +137,10 @@ pub fn TagsCard(
                 let head = headed.then(|| view! { <h3>{group_label(&group)}</h3> });
                 let chips = tags
                     .into_iter()
-                    .map(|t| one(t.name, category_class(t.category)))
+                    .map(|t| {
+                        let class = class_of(&t.name, category_class(t.category));
+                        one(t.name, class)
+                    })
                     .collect_view();
                 view! {
                     <section class="tag-group">
@@ -140,6 +169,7 @@ pub fn TagsCard(
                     </button>
                 </Show>
             </div>
+            <AnalysisLine post_id=Signal::derive(move || shape.get().map(|(id, _, _)| id)) />
             {tags}
         </section>
     }

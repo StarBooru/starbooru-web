@@ -588,3 +588,37 @@ a.author:hover .author-name { text-decoration: underline; }
 }
 .app[data-saver="on"] .chip:hover { transform: none; }
 .app[data-saver="on"] .snackbar.timed::after { display: none; }
+
+/* ---------- the AI at work on a new picture (components/analysis.rs) ---------- */
+/* A ring in the AI's colour that fills as the usual time goes by. */
+.ai-ring { position: relative; display: inline-grid; place-items: center; flex: none; width: var(--size); height: var(--size); color: var(--tertiary); }
+.ai-ring-arc { position: absolute; inset: 0; width: 100%; height: 100%; rotate: -90deg; overflow: visible; }
+.ai-ring circle { fill: none; stroke-width: 3.5; }
+.ai-ring-track { stroke: oklch(from var(--tertiary) l c h / 0.25); }
+.ai-ring-fill {
+  stroke: var(--tertiary); stroke-linecap: round; stroke-dasharray: 100; stroke-dashoffset: calc(100 - var(--p, 0));
+  transition: stroke-dashoffset 300ms linear;
+}
+.ai-ring[data-stage="running"] .icon { animation: pulse 1.6s var(--ease) infinite; }
+/* Waiting its turn: the empty track, the sparkle faint. */
+.ai-ring[data-stage="waiting"] .ai-ring-fill { stroke-dashoffset: 100; }
+.ai-ring[data-stage="waiting"] .icon { opacity: 0.55; }
+/* Past the usual time: a short arc going round, as it's nearly done. */
+.ai-ring[data-stage="finishing"] .ai-ring-arc { animation: spin 0.9s linear infinite; }
+.ai-ring[data-stage="finishing"] .ai-ring-fill { stroke-dasharray: 30 70; stroke-dashoffset: 0; transition: none; }
+/* Done: the ring fills with the AI's colour and a tick pops in. */
+.ai-ring[data-stage="done"] { color: var(--on-tertiary); }
+.ai-ring[data-stage="done"] .ai-ring-fill { stroke-dashoffset: 0; fill: var(--tertiary); transition: none; }
+.ai-ring[data-stage="done"] .icon { animation: pop-in var(--med) var(--ease-spring) both; }
+/* The ring with what it means. */
+.ai-line { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 13px; font-weight: 600; }
+.ai-line-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ai-line[data-stage="done"] { animation: ai-leave 2.5s var(--ease) both; }
+@keyframes ai-leave { 0%, 75% { opacity: 1; } to { opacity: 0; } }
+/* Without motion the ring still fills; the arc stays still and full. */
+.app:is([data-effects="lite"], [data-saver="on"]) :is(.ai-ring-arc, .ai-ring .icon, .ai-line, .ai-badge) { animation: none; }
+@media (prefers-reduced-motion: reduce) {
+  :is(.ai-ring-arc, .ai-ring .icon, .ai-line, .ai-badge) { animation: none; }
+  .ai-ring-fill { transition: none; }
+  .ai-ring[data-stage="finishing"] .ai-ring-fill { stroke-dasharray: 100; }
+}

@@ -959,6 +959,23 @@ save = Save
 ai-suggest = Suggest tags
 ai-suggesting = Asking the AI…
 ai-add-all = Add all
+ai-analysis = The AI's analysis
+ai-analysis-next = The AI looks at it next
+ai-analysis-waiting =
+    { $count ->
+        [one] The AI looks at it after one more picture
+       *[other] The AI looks at it after { $count } more pictures
+    }
+ai-analysis-running = The AI is tagging it · { $percent }%
+ai-analysis-started = The AI is tagging it
+ai-analysis-finishing = The AI is almost done
+ai-analysis-done = Tagged by the AI
+ai-analysis-short-next = Next
+ai-analysis-short-waiting = Queued · { $count }
+ai-analysis-short-running = { $percent }%
+ai-analysis-short-finishing = Almost done
+ai-analysis-short-done = Done
+ai-suggest-running = { $percent }%
 ai-suggest-short = Suggest
 ai-suggested = Suggested
 ai-dismiss = Dismiss
