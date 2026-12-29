@@ -24,6 +24,7 @@ fn kind_icon(kind: Option<Kind>) -> Icon {
         Some(Kind::ShareLinks) => Icon::Link,
         Some(Kind::BooruAccounts) => Icon::User,
         Some(Kind::RemoteSearches) => Icon::Search,
+        Some(Kind::LibraryKeys) => Icon::Lock,
         Some(Kind::StarVotesConverted) => Icon::ThumbUp,
         Some(Kind::StarVotesDropped) => Icon::StarOutline,
         Some(Kind::LikeVotesConverted) => Icon::Star,

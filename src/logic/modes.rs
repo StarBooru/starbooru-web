@@ -13,6 +13,7 @@ pub enum Kind {
     ShareLinks,
     BooruAccounts,
     RemoteSearches,
+    LibraryKeys,
     StarVotesConverted,
     StarVotesDropped,
     LikeVotesConverted,
@@ -25,10 +26,11 @@ pub enum Kind {
 }
 
 impl Kind {
-    pub const ALL: [Kind; 12] = [
+    pub const ALL: [Kind; 13] = [
         Kind::ShareLinks,
         Kind::BooruAccounts,
         Kind::RemoteSearches,
+        Kind::LibraryKeys,
         Kind::StarVotesConverted,
         Kind::StarVotesDropped,
         Kind::LikeVotesConverted,
@@ -45,6 +47,7 @@ impl Kind {
             Kind::ShareLinks => changes::SHARE_LINKS,
             Kind::BooruAccounts => changes::BOORU_ACCOUNTS,
             Kind::RemoteSearches => changes::REMOTE_SEARCHES,
+            Kind::LibraryKeys => changes::LIBRARY_KEYS,
             Kind::StarVotesConverted => changes::STAR_VOTES_CONVERTED,
             Kind::StarVotesDropped => changes::STAR_VOTES_DROPPED,
             Kind::LikeVotesConverted => changes::LIKE_VOTES_CONVERTED,
@@ -72,6 +75,7 @@ impl Kind {
             Kind::ShareLinks => t!("change-share-links", count = count),
             Kind::BooruAccounts => t!("change-booru-accounts", count = count),
             Kind::RemoteSearches => t!("change-remote-searches", count = count),
+            Kind::LibraryKeys => t!("change-library-keys", count = count),
             Kind::StarVotesConverted => t!("change-star-votes", count = count),
             Kind::StarVotesDropped => t!("change-three-stars", count = count),
             Kind::LikeVotesConverted => t!("change-like-votes", count = count),
@@ -88,6 +92,9 @@ impl Kind {
     /// "deleted".
     pub fn fate(self, done: bool) -> String {
         match (self, done) {
+            // Only the keys of accounts that aren't administrators are counted.
+            (Kind::LibraryKeys, false) => t!("change-fate-keys"),
+            (Kind::LibraryKeys, true) => t!("change-done-keys"),
             // Display names and the forum's categories stay, for a server
             // that goes public again.
             (Kind::ProfileTexts, false) => t!("change-fate-texts"),
@@ -294,6 +301,7 @@ mod tests {
                 Kind::ShareLinks,
                 Kind::BooruAccounts,
                 Kind::RemoteSearches,
+                Kind::LibraryKeys,
                 Kind::StarVotesDropped,
                 Kind::ProfilePictures,
                 Kind::ProfileTexts,
@@ -303,7 +311,13 @@ mod tests {
                 Kind::TagRemovals,
             ]
         );
-        // Going private says what stays.
+        // Each says what stays.
+        assert_eq!(Kind::LibraryKeys.noun(1), "1 saved import key");
+        assert!(
+            Kind::LibraryKeys
+                .fate(false)
+                .contains("administrators’ keys stay")
+        );
         assert_eq!(Kind::ForumThreads.noun(3), "3 forum threads");
         assert!(Kind::ForumThreads.fate(false).contains("categories stay"));
         assert!(

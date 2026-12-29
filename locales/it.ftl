@@ -1853,6 +1853,11 @@ change-remote-searches =
         [one] 1 ricerca booru salvata
        *[other] { $count } ricerche booru salvate
     }
+change-library-keys =
+    { $count ->
+        [one] 1 chiave d’importazione salvata
+       *[other] { $count } chiavi d’importazione salvate
+    }
 change-star-votes =
     { $count ->
         [one] 1 voto a stelle
@@ -1900,6 +1905,8 @@ change-tag-removals =
     }
 change-fate-deleted = verranno eliminati
 change-done-deleted = eliminati
+change-fate-keys = verranno eliminate; quelle degli amministratori restano, e le importazioni che usano ancora le altre si fermano
+change-done-keys = eliminate, e le importazioni che le usavano ancora si sono fermate
 change-fate-likes = diventeranno Mi piace e Non mi piace: 4 o 5 stelle un Mi piace, 1 o 2 un Non mi piace
 change-done-likes = diventati Mi piace e Non mi piace
 change-fate-neither = verranno eliminati, perché 3 stelle non è né un Mi piace né un Non mi piace

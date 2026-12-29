@@ -1827,6 +1827,11 @@ change-remote-searches =
         [one] 1 saved booru search
        *[other] { $count } saved booru searches
     }
+change-library-keys =
+    { $count ->
+        [one] 1 saved import key
+       *[other] { $count } saved import keys
+    }
 change-star-votes =
     { $count ->
         [one] 1 star vote
@@ -1874,6 +1879,8 @@ change-tag-removals =
     }
 change-fate-deleted = will be deleted
 change-done-deleted = deleted
+change-fate-keys = will be deleted; administrators’ keys stay, and imports still using the others stop
+change-done-keys = deleted, and imports still using them stopped
 change-fate-likes = will become likes and dislikes: 4 or 5 stars a like, 1 or 2 a dislike
 change-done-likes = became likes and dislikes
 change-fate-neither = will be deleted, as 3 stars is neither a like nor a dislike
