@@ -928,6 +928,7 @@ mod tests {
             created_at: DateTime::from_timestamp(1_800_000_000, 0).unwrap(),
             automatic: false,
             url: String::new(),
+            plain_key: false,
         };
         assert_eq!(backup_time(&backup, &Utc), "2027-01-15 08:00");
         let rome = FixedOffset::east_opt(3600).unwrap();

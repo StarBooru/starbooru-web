@@ -4,7 +4,7 @@
 
 use chrono::{DateTime, Local, Utc};
 use starbooru_core::{
-    LibraryError, LibraryImport, LibraryPhase, LibrarySource, LibraryState,
+    LibraryError, LibraryImport, LibraryKey, LibraryPhase, LibrarySource, LibraryState,
     MAX_ACTIVE_LIBRARY_IMPORTS,
 };
 
@@ -41,6 +41,40 @@ pub fn form_error(error: &LibraryError) -> String {
         LibraryError::MissingLogin(_) => t!("library-need-login"),
         LibraryError::MissingSecret(_) => t!("library-need-key"),
     }
+}
+
+/// Whether importing again has to ask for the key first: the site takes one
+/// and the server no longer has it.
+pub fn asks_first(source: LibrarySource, key: LibraryKey) -> bool {
+    key == LibraryKey::Lost && (source.takes_login() || source.takes_secret())
+}
+
+/// The button that opens the key's form on an import that can start without
+/// it. `None` where importing again opens it, or the site has no keys.
+pub fn key_button(source: LibrarySource, key: LibraryKey) -> Option<String> {
+    if !source.takes_secret() {
+        return None;
+    }
+    match key {
+        LibraryKey::Saved => Some(t!("library-change-key")),
+        LibraryKey::Guest => Some(t!("library-add-key")),
+        LibraryKey::Lost => None,
+    }
+}
+
+/// What the key's form says over its fields.
+pub fn key_hint(key: LibraryKey) -> String {
+    match key {
+        LibraryKey::Saved => t!("library-account-new"),
+        LibraryKey::Guest => t!("library-account-add"),
+        LibraryKey::Lost => t!("library-account-again"),
+    }
+}
+
+/// Whether the key's form can be sent. Only a lost key may be left out, to
+/// read as a guest: the server takes an empty form as the saved key.
+pub fn key_ready(key: LibraryKey, secret: &str) -> bool {
+    key == LibraryKey::Lost || !secret.trim().is_empty()
 }
 
 /// Where an import is: waiting, which part it is reading, or how it ended.
@@ -133,6 +167,33 @@ mod tests {
             error: None,
             created_at: Utc::now(),
             finished_at: None,
+            key: LibraryKey::Guest,
+        }
+    }
+
+    #[test]
+    fn only_a_lost_key_is_asked_for_again() {
+        for source in LibrarySource::ALL {
+            assert!(!asks_first(source, LibraryKey::Saved), "{source:?}");
+            assert!(!asks_first(source, LibraryKey::Guest), "{source:?}");
+            assert_eq!(
+                asks_first(source, LibraryKey::Lost),
+                source != LibrarySource::Lanbooru
+            );
+        }
+        let button = |key| key_button(LibrarySource::Blombooru, key);
+        assert_eq!(button(LibraryKey::Saved).as_deref(), Some("Change key"));
+        assert_eq!(button(LibraryKey::Guest).as_deref(), Some("Add a key"));
+        assert_eq!(button(LibraryKey::Lost), None);
+        assert_eq!(key_button(LibrarySource::Lanbooru, LibraryKey::Guest), None);
+    }
+
+    #[test]
+    fn a_key_can_be_left_out_only_when_none_is_saved() {
+        assert!(key_ready(LibraryKey::Lost, ""));
+        for key in [LibraryKey::Saved, LibraryKey::Guest] {
+            assert!(!key_ready(key, " "));
+            assert!(key_ready(key, "k"));
         }
     }
 

@@ -7,8 +7,8 @@ use leptos::ev::SubmitEvent;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use starbooru_core::{
-    LibraryCheck, LibraryFailure, LibraryImport, LibraryRetry, LibrarySite, LibrarySource, Rating,
-    clean_credentials,
+    LibraryCheck, LibraryFailure, LibraryImport, LibraryKey, LibraryRetry, LibrarySite,
+    LibrarySource, Rating, clean_credentials,
 };
 
 use super::rating_label;
@@ -18,8 +18,8 @@ use crate::components::icons::{Ico, Icon};
 use crate::components::select::{Choice, Select};
 use crate::dom;
 use crate::logic::library::{
-    IDLE_ROUNDS, POLL_MS, ago, counts, form_error, full, given, moving, source_hint, state_class,
-    state_label,
+    IDLE_ROUNDS, POLL_MS, ago, asks_first, counts, form_error, full, given, key_button, key_hint,
+    key_ready, moving, source_hint, state_class, state_label,
 };
 
 #[component]
@@ -320,6 +320,8 @@ fn ImportRow(
         Memo::new(move |_| list.with(|l| l.iter().flatten().find(|i| i.id == id).cloned()));
     let active =
         Memo::new(move |_| import.with(|i| i.as_ref().is_some_and(|i| i.state.is_active())));
+    let key =
+        Memo::new(move |_| import.with(|i| i.as_ref().map_or(LibraryKey::default(), |i| i.key)));
 
     let replace = move |updated: LibraryImport| {
         generation.try_update_value(|g| *g = g.wrapping_add(1));
@@ -341,6 +343,13 @@ fn ImportRow(
             busy.try_set(false);
         });
     };
+    // What was typed and not sent mustn't go with the next Import again.
+    let close = move || {
+        asking.try_set(false);
+        login.try_set(String::new());
+        secret.try_set(String::new());
+    };
+    // An empty form uses the key the server has saved.
     let retry = move || {
         let account = LibraryRetry {
             login: given(&login.get_untracked()).filter(|_| source.takes_login()),
@@ -357,9 +366,7 @@ fn ImportRow(
             {
                 Ok(updated) => {
                     replace(updated);
-                    asking.try_set(false);
-                    login.try_set(String::new());
-                    secret.try_set(String::new());
+                    close();
                     failures.try_set(None);
                 }
                 Err(message) => {
@@ -456,7 +463,6 @@ fn ImportRow(
             {note}
         })
     };
-    let takes_account = source.takes_login() || source.takes_secret();
     let shows_failed = move || import.with(|i| i.as_ref().is_some_and(|i| i.failed > 0));
     view! {
         <li class="library-import">
@@ -470,7 +476,7 @@ fn ImportRow(
                         retry();
                     }
                 >
-                    <p class="muted hint">{move || t!("library-account-again")}</p>
+                    <p class="muted hint">{move || key_hint(key.get())}</p>
                     {source.takes_login().then(|| view! {
                         <label class="field">
                             <span>{move || t!("boorus-login")}</span>
@@ -497,10 +503,14 @@ fn ImportRow(
                         </label>
                     })}
                     <div class="row-end">
-                        <button class="btn tonal small" type="button" on:click=move |_| asking.set(false)>
+                        <button class="btn tonal small" type="button" on:click=move |_| close()>
                             {move || t!("cancel")}
                         </button>
-                        <button class="btn small" type="submit" disabled=move || busy.get()>
+                        <button
+                            class="btn small"
+                            type="submit"
+                            disabled=move || busy.get() || !secret.with(|s| key_ready(key.get(), s))
+                        >
                             {move || t!("library-retry")}
                         </button>
                     </div>
@@ -524,12 +534,22 @@ fn ImportRow(
                             {move || t!("library-remove")}
                         </button>
                         <Show when=move || !asking.get()>
+                            {move || key_button(source, key.get()).map(|label| view! {
+                                <button
+                                    class="btn tonal small"
+                                    type="button"
+                                    disabled=move || busy.get()
+                                    on:click=move |_| asking.set(true)
+                                >
+                                    {label}
+                                </button>
+                            })}
                             <button
                                 class="btn tonal small"
                                 type="button"
                                 disabled=move || busy.get()
                                 on:click=move |_| {
-                                    if takes_account {
+                                    if asks_first(source, key.get_untracked()) {
                                         asking.set(true);
                                     } else {
                                         retry();
@@ -576,7 +596,7 @@ mod tests {
         let source = include_str!("library.rs");
         assert!(source.contains(r#"class="key-form library-form""#));
         assert!(source.contains(r#"class="sessions library-list""#));
-        // The key is a password box, and isn't kept once sent.
+        // The key is a password box, and the page doesn't keep it once sent.
         assert!(source.contains(r#"type="password""#));
         assert!(source.contains("secret.try_set(String::new())"));
     }

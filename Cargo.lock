@@ -2307,8 +2307,8 @@ checksum = "6ce2be8dc25455e1f91df71bfa12ad37d7af1092ae736f3a6cd0e37bc7810596"
 
 [[package]]
 name = "starbooru-client"
-version = "0.7.3"
-source = "git+https://github.com/StarBooru/starbooru-server?tag=v0.7.3#ef3d36a9a6e195316ca4fe60e486901c0c2a7469"
+version = "0.8.0"
+source = "git+https://github.com/StarBooru/starbooru-server?tag=v0.8.0#bcdb0db9f3726215c867a18c49480530c8af0944"
 dependencies = [
  "bytes",
  "chrono",
@@ -2327,8 +2327,8 @@ dependencies = [
 
 [[package]]
 name = "starbooru-core"
-version = "0.7.3"
-source = "git+https://github.com/StarBooru/starbooru-server?tag=v0.7.3#ef3d36a9a6e195316ca4fe60e486901c0c2a7469"
+version = "0.8.0"
+source = "git+https://github.com/StarBooru/starbooru-server?tag=v0.8.0#bcdb0db9f3726215c867a18c49480530c8af0944"
 dependencies = [
  "chrono",
  "infer",
