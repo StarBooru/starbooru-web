@@ -80,6 +80,7 @@ a.seg { display: inline-flex; align-items: center; justify-content: center; text
 
 .backup-actions { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .backups-none { margin-bottom: 12px; }
+.backup-key-note { flex-basis: 100%; font-size: 14px; }
 pre.command {
   margin: 0 0 12px; padding: 10px 12px; border-radius: var(--radius-s);
   background: var(--surface-2); color: var(--on-surface);

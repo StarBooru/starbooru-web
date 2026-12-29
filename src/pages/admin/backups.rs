@@ -240,7 +240,11 @@ fn BackupRow(backup: Backup, busy: RwSignal<bool>, on_delete: Callback<String>) 
             <div class="session-main">
                 <strong>{backup_time(&backup, &Local)}</strong>
                 {backup.automatic.then(|| view! { <span class="pill">{move || t!("backups-automatic")}</span> })}
+                {backup.plain_key.then(|| view! { <span class="pill bad">{move || t!("backups-plain-key")}</span> })}
                 <span class="muted break">{backup_line(&backup)}</span>
+                {backup.plain_key.then(|| view! {
+                    <span class="backup-key-note">{move || t!("backups-plain-key-note")}</span>
+                })}
             </div>
             <div class="backup-actions">
                 <DownloadLink href=href name=name label=download />
