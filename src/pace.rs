@@ -50,7 +50,7 @@ pub fn rough(b: Burst) -> Option<bool> {
         return None;
     }
     let possible = b.ms / b.frame_ms;
-    (possible >= MIN_FRAMES).then(|| 1.0 - b.frames / possible > ROUGH)
+    (possible >= MIN_FRAMES).then_some(1.0 - b.frames / possible > ROUGH)
 }
 
 /// The stretches seen so far.

@@ -376,7 +376,7 @@ impl Aspect {
     pub fn ratio(self, fw: f64, fh: f64) -> Option<f64> {
         match self {
             Aspect::Free => None,
-            Aspect::Original => (fh > 0.0).then(|| fw / fh),
+            Aspect::Original => (fh > 0.0).then_some(fw / fh),
             Aspect::Fixed(w, h) => (h > 0 && w > 0).then(|| f64::from(w) / f64::from(h)),
         }
     }
